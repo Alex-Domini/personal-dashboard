@@ -1,43 +1,75 @@
-Personal Dashboard
+# Personal Dashboard
 
-Персональный веб-кабинет с календарём, привычками, развлекательными элементами и адаптивной подборкой реальных новостей.
+Персональный веб-кабинет с календарём, отслеживанием привычек, развлекательными сервисами и адаптивной подборкой новостей.
 
-Основные возможности
+## Функциональность
 
-Персональный профиль.
+- Персональный профиль
+- Календарь
+- Отслеживание привычек
+- Гороскоп и установка дня
+- Карты Таро
+- Виртуальный кубик
+- Персонализированная подборка новостей
+- Адаптивная система рекомендаций
 
-Календарь.
+## Технологический стек
 
-Отслеживание привычек.
+| Компонент | Технологии |
+|---|---|
+| Backend | Python 3.13, FastAPI, Pydantic |
+| Database | PostgreSQL, SQLAlchemy 2.0 Async, Alembic |
+| Frontend | Jinja2, HTMX, JavaScript, Tailwind CSS |
+| HTTP Client | HTTPX |
+| Testing | Pytest |
+| Infrastructure | Docker Compose |
+| CI/CD | GitHub Actions |
 
-Гороскоп и установка дня.
+## Архитектура и безопасность
 
-Карты Таро.
+Проект разрабатывается на основе многослойной архитектуры с применением принципов Secure by Design, Defense in Depth и Least Privilege.
 
-Виртуальный кубик.
+## Локальный запуск
 
-Персонализированная подборка новостей.
+Требования: Python 3.13.
 
-Адаптация рекомендаций на основе действий пользователя.
+```powershell
+py -3.13 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install --upgrade pip==26.3.1
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --no-server-header
+```
 
-Технологический стек
+Проверка доступности приложения:
 
-Python, FastAPI, SQLAlchemy 2.0 Async, PostgreSQL, Alembic, Pydantic, HTTPX, Jinja2, HTMX, JavaScript, Tailwind CSS, Docker Compose.
+```powershell
+curl.exe -i http://127.0.0.1:8000/health
+```
 
-Безопасность
+## Конфигурация
 
-Проект разрабатывается с применением принципов Secure by Design и DevSecOps.
+Пример конфигурации находится в `.env.example`.
 
-Документация
+Swagger UI, ReDoc и OpenAPI по умолчанию отключены. Для локальной разработки документацию API можно включить через `DASHBOARD_DOCS_ENABLED=true`.
 
-Архитектура
+До реализации аутентификации приложение предназначено исключительно для локального использования.
 
-Модель угроз
+## Тестирование
 
-Политика безопасности
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+.\.venv\Scripts\python.exe -m pytest -W error
+.\.venv\Scripts\python.exe -m pip check
+.\.venv\Scripts\python.exe -m pip_audit
+```
 
-Инструкции AI-агента
+## Документация
 
-Статус проекта
+- [Архитектура](docs/architecture.md)
+- [Модель угроз](docs/threat-model.md)
+- [Политика безопасности](SECURITY.md)
+- [Инструкции AI-агента](AGENTS.md)
 
-In Development.
+## Статус проекта
+
+В разработке. Технологический стек включает запланированные компоненты.
