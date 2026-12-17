@@ -41,3 +41,59 @@ Python, FastAPI, SQLAlchemy 2.0 Async, PostgreSQL, Alembic, Pydantic, HTTPX, Jin
 Статус проекта
 
 In Development.
+
+## Локальный запуск FastAPI
+
+Требуется Python 3.13. Проверено на Python 3.13.5 для Windows.
+Выполните команды PowerShell из корня репозитория.
+
+```powershell
+py -3.13 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install --upgrade "pip==26.3.1"
+.\.venv\Scripts\python.exe -m pip --version
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --no-server-header
+```
+
+Сначала создайте изолированное окружение и обновите входящий в него `pip`
+до версии `26.3.1`, которая содержит исправления уязвимостей, обнаруженных в
+`pip 25.1.1`. Проверьте, что команда `pip --version` показывает эту версию и
+путь внутри `.venv`. Затем установите пакеты для запуска и запустите приложение
+на локальном интерфейсе. Команды используют интерпретатор из `.venv` напрямую,
+поэтому активация окружения и изменение политики выполнения PowerShell не требуются.
+
+В другом окне PowerShell проверьте HTTP-ответ и заголовки.
+
+```powershell
+curl.exe -i http://127.0.0.1:8000/health
+```
+
+Ожидаются HTTP `200`, JSON `{"status":"ok"}`, `X-Content-Type-Options: nosniff`
+и `Cache-Control: no-store`. Endpoint проверяет доступность HTTP-приложения.
+До появления аутентификации запускайте приложение только на `127.0.0.1`.
+Другие процессы на том же компьютере могут обращаться к этому адресу.
+
+### Конфигурация
+
+Для запуска достаточно настроек по умолчанию. Переменные процесса имеют
+приоритет над `.env` в корне проекта. Пример допустимой конфигурации находится
+в `.env.example`. Реальные значения секретов передавайте через переменные
+окружения и держите за пределами Git.
+
+Swagger UI, ReDoc и OpenAPI по умолчанию отключены. Для локальной отладки API
+их можно включить, задав `DASHBOARD_DOCS_ENABLED=true` перед запуском.
+Режим отладки FastAPI выключен.
+
+### Тесты и проверка зависимостей
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+.\.venv\Scripts\python.exe -m pytest -W error
+.\.venv\Scripts\python.exe -m pip check
+.\.venv\Scripts\python.exe -m pip_audit
+```
+
+Файл `requirements-dev.txt` добавляет инструменты тестирования и аудита
+к пакетам для запуска. `pip check` проверяет совместимость установленных
+пакетов. `pip-audit` ищет известные уязвимости в установленном наборе и требует
+сетевого доступа к сервису данных об уязвимостях.
