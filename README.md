@@ -15,35 +15,172 @@
 
 ## Технологический стек
 
-| Компонент | Технологии |
-|---|---|
-| Backend | Python 3.13, FastAPI, Pydantic |
-| Database | PostgreSQL, SQLAlchemy 2.0 Async, Alembic |
-| Frontend | Jinja2, HTMX, JavaScript, Tailwind CSS |
-| HTTP Client | HTTPX |
-| Testing | Pytest |
-| Infrastructure | Docker Compose |
-| CI/CD | GitHub Actions |
+| Компонент | Технологии | Статус |
+|---|---|---|
+| Backend | Python 3.13, FastAPI, Pydantic | Реализовано |
+| Database | PostgreSQL 16 | Инфраструктура готова |
+| ORM | SQLAlchemy 2.0 Async, Alembic | Запланировано |
+| Frontend | Jinja2, HTMX, JavaScript, Tailwind CSS | Запланировано |
+| HTTP Client | HTTPX | Запланировано для внешних API |
+| Testing | Pytest | Реализовано |
+| Infrastructure | Docker, Docker Compose, Nginx | Реализовано |
+| CI/CD | GitHub Actions | Запланировано |
 
-## Архитектура и безопасность
+## Архитектура
 
-Проект разрабатывается на основе многослойной архитектуры с применением принципов Secure by Design, Defense in Depth и Least Privilege.
+Проект разрабатывается на основе многослойной архитектуры.
 
-## Локальный запуск
+```text
+Browser
+   │
+   ▼
+Nginx (127.0.0.1:8080)
+   │
+Frontend Network
+   │
+FastAPI
+   │
+Backend Network
+   │
+PostgreSQL
+   │
+Persistent Volume
+```
+
+Сетевое взаимодействие между FastAPI и PostgreSQL предусмотрено. Интеграция приложения с базой данных находится в разработке.
+
+## Безопасность
+
+- Secure by Design (безопасность на этапе проектирования).
+- Secure by Default (безопасность по умолчанию).
+- Least Privilege (минимальные привилегии).
+- Defense in Depth (глубокоэшелонированная защита).
+- Network Segmentation (сегментация сети).
+- Attack Surface Reduction (сокращение поверхности атаки).
+
+Реализованные защитные механизмы:
+
+- Запуск FastAPI и Nginx без root.
+- Изоляция PostgreSQL во внутренней сети.
+- Отсутствие опубликованных портов FastAPI и PostgreSQL.
+- Ограничение ресурсов контейнеров.
+- Ограничение частоты и размера HTTP-запросов.
+- Защитные HTTP-заголовки.
+- Изоляция секретов.
+- Фиксация версий и digest контейнерных образов.
+- Проверка Python-зависимостей на известные уязвимости.
+
+### Сканирование контейнерных образов
+
+Для Vulnerability Scanning (сканирования уязвимостей) используется Trivy 0.77.0.
+
+Результаты проверки от 18.12.2026:
+
+| Уровень критичности | До обновления | После обновления |
+|---|---:|---:|
+| CRITICAL | 6 | 2 |
+| HIGH | 175 | 165 |
+
+Выполненные мероприятия:
+
+- Переход FastAPI и PostgreSQL на Debian 13.
+- Многостадийная сборка Python-образа.
+- Исключение pip и ensurepip из итогового образа.
+- Фиксация версий транзитивных Python-зависимостей.
+- Обновление уязвимых пакетов BusyBox в Nginx.
+
+Остаточные критические уязвимости:
+
+| CVE | Компонент | Оценка риска |
+|---|---|---|
+| CVE-2026-6653 | libxml2, PostgreSQL | Потенциально применима при обработке недоверенного XML. Исправление отсутствует в проверенном образе. |
+| CVE-2025-68121 | Go, gosu | Предварительно оценена как неприменимая к штатному использованию gosu. |
+
+Оставшиеся уязвимости не исключаются из результатов сканирования. Их применимость и доступность исправлений подлежат повторной оценке при обновлении образов.
+
+Наличие защитных механизмов не гарантирует отсутствие уязвимостей. Текущая конфигурация предназначена исключительно для локального использования.
+
+## Запуск через Docker Compose
+
+### Требования
+
+- Docker Engine 28.0.0 или новее.
+- Docker Compose.
+- Режим Linux-контейнеров.
+- Свободный порт 8080.
+
+FastAPI и PostgreSQL используют Debian 13. Перед обновлением существующего
+тома PostgreSQL с Debian 12 проверьте восстановление резервной копии на
+отдельном томе и совместимость версий правил сортировки.
+
+### Подготовка секрета PostgreSQL
+
+Создайте файл:
+
+```text
+%LOCALAPPDATA%\PersonalDashboard\secrets\db-admin-password.txt
+```
+
+Сохраните в нём случайный пароль администратора PostgreSQL одной строкой в кодировке UTF-8 без BOM.
+
+Ограничьте доступ к файлу доверенными учётными записями. Файл хранится вне репозитория и монтируется только в контейнер PostgreSQL.
+
+### Запуск
+
+Выполните из корня проекта в PowerShell:
+
+```powershell
+$env:DASHBOARD_DB_PASSWORD_FILE = Join-Path $env:LOCALAPPDATA 'PersonalDashboard\secrets\db-admin-password.txt'  # Указываем путь к секрету PostgreSQL
+
+docker compose -p personal-dashboard config --quiet  # Проверяем конфигурацию Compose
+
+docker compose -p personal-dashboard up --build --wait  # Собираем и запускаем контейнеры
+
+docker compose -p personal-dashboard ps  # Проверяем состояние контейнеров
+```
+
+### Проверка доступности
+
+```powershell
+curl.exe -i http://127.0.0.1:8080/health  # Проверяем доступность приложения через Nginx
+```
+
+Ожидаемый статус: `200 OK`.
+
+```json
+{
+  "status": "ok"
+}
+```
+
+### Остановка
+
+```powershell
+docker compose -p personal-dashboard stop  # Останавливаем контейнеры без удаления данных
+```
+
+Данные PostgreSQL сохраняются в именованном томе.
+
+Изменение файла пароля после инициализации базы данных не изменяет пароль существующей роли PostgreSQL.
+
+## Локальная разработка FastAPI
 
 Требования: Python 3.13.
 
 ```powershell
-py -3.13 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install --upgrade pip==26.3.1
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --no-server-header
+py -3.13 -m venv .venv  # Создаём виртуальное окружение
+
+.\.venv\Scripts\python.exe -m pip install --upgrade pip==26.3.1  # Устанавливаем согласованную версию pip
+
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt  # Устанавливаем зависимости
+
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --no-server-header  # Запускаем FastAPI локально
 ```
 
-Проверка доступности приложения:
+Проверка доступности:
 
 ```powershell
-curl.exe -i http://127.0.0.1:8000/health
+curl.exe -i http://127.0.0.1:8000/health  # Проверяем HTTP-ответ приложения
 ```
 
 ## Конфигурация
@@ -52,15 +189,16 @@ curl.exe -i http://127.0.0.1:8000/health
 
 Swagger UI, ReDoc и OpenAPI по умолчанию отключены. Для локальной разработки документацию API можно включить через `DASHBOARD_DOCS_ENABLED=true`.
 
-До реализации аутентификации приложение предназначено исключительно для локального использования.
-
 ## Тестирование
 
 ```powershell
-.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
-.\.venv\Scripts\python.exe -m pytest -W error
-.\.venv\Scripts\python.exe -m pip check
-.\.venv\Scripts\python.exe -m pip_audit
+.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt  # Устанавливаем зависимости разработки
+
+.\.venv\Scripts\python.exe -m pytest -W error  # Запускаем тесты
+
+.\.venv\Scripts\python.exe -m pip check  # Проверяем совместимость зависимостей
+
+.\.venv\Scripts\python.exe -m pip_audit  # Проверяем зависимости на известные уязвимости
 ```
 
 ## Документация
@@ -72,4 +210,8 @@ Swagger UI, ReDoc и OpenAPI по умолчанию отключены. Для 
 
 ## Статус проекта
 
-В разработке. Технологический стек включает запланированные компоненты.
+В разработке.
+
+Реализована базовая инфраструктура приложения. Интеграция с PostgreSQL и бизнес-функциональность находятся в разработке.
+
+До реализации аутентификации и авторизации проект предназначен исключительно для локального использования.
