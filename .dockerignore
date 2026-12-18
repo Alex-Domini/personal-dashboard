@@ -1,0 +1,7 @@
+**
+!Dockerfile
+!requirements.txt
+!constraints-container.txt
+!app/
+app/**
+!app/**/*.py

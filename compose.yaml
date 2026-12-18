@@ -1,0 +1,102 @@
+name: personal-dashboard
+
+x-logging: &local-logging
+  driver: local
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  nginx:
+    build:
+      context: .
+      dockerfile: nginx/Dockerfile
+    entrypoint: [nginx]
+    command: [-g, "daemon off;"]
+    depends_on:
+      app:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8080:8080"
+    networks: [frontend]
+    volumes:
+      - type: bind
+        source: ./nginx/nginx.conf
+        target: /etc/nginx/nginx.conf
+        read_only: true
+        bind:
+          create_host_path: false
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=16m,mode=1777
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    cpus: 0.50
+    mem_limit: 128m
+    pids_limit: 64
+    healthcheck:
+      test: [CMD, wget, -q, -T, "2", -O, /dev/null, http://127.0.0.1:8080/health]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+    logging: *local-logging
+
+  app:
+    build: .
+    networks: [frontend, backend]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    cpus: 1.00
+    mem_limit: 256m
+    pids_limit: 64
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/health', timeout=2).close()"
+      interval: 15s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+    logging: *local-logging
+
+  db:
+    image: docker.io/library/postgres:16.16-trixie@sha256:a58e0deb74f7f4e9241cabc21dc18b9ba9d1e6d311fe099edbfd52fc8692c811
+    command: [postgres, -c, max_connections=40, -c, shared_buffers=64MB]
+    environment:
+      POSTGRES_USER: dashboard_admin
+      POSTGRES_DB: dashboard
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_admin_password
+    secrets: [db_admin_password]
+    networks: [backend]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    cpus: 1.00
+    mem_limit: 512m
+    pids_limit: 128
+    shm_size: 128m
+    healthcheck:
+      test: [CMD, pg_isready, -h, 127.0.0.1, -U, dashboard_admin, -d, dashboard, -t, "2"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+      start_period: 20s
+    logging: *local-logging
+
+networks:
+  frontend:
+    driver: bridge
+  backend:
+    driver: bridge
+    internal: true
+
+volumes:
+  pgdata:
+
+secrets:
+  db_admin_password:
+    file: "${DASHBOARD_DB_PASSWORD_FILE:?Set DASHBOARD_DB_PASSWORD_FILE to the password file outside this repository}"
