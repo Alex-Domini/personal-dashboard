@@ -113,68 +113,31 @@ FastAPI и PostgreSQL используют Debian 13. Перед обновле�
 тома PostgreSQL с Debian 12 проверьте восстановление резервной копии на
 отдельном томе и совместимость версий правил сортировки.
 
-### Подготовка секретов PostgreSQL
+### Подготовка секрета PostgreSQL
 
-Создайте три отдельных файла в `%LOCALAPPDATA%\PersonalDashboard\secrets`.
+Создайте файл:
 
-| Файл | Переменная с путём | Назначение |
-|---|---|---|
-| `db-admin-password.txt` | `DASHBOARD_DB_PASSWORD_FILE` | Администратор `dashboard_admin` |
-| `db-migrator-password.txt` | `DASHBOARD_DB_MIGRATOR_PASSWORD_FILE` | Мигратор `dashboard_migrator` |
-| `db-app-password.txt` | `DASHBOARD_DB_APP_PASSWORD_FILE` | Приложение `dashboard_app` |
+```text
+%LOCALAPPDATA%\PersonalDashboard\secrets\db-admin-password.txt
+```
 
-В каждый файл сохраните отдельный случайный пароль из ровно 64 строчных
-шестнадцатеричных символов (`0–9`, `a–f`). Допустим один завершающий LF.
-BOM, CRLF, пробелы и дополнительные строки отклоняются.
+Сохраните в нём случайный пароль администратора PostgreSQL одной строкой в кодировке UTF-8 без BOM.
 
-Файлы хранятся вне репозитория открытым текстом. Ограничьте их права доступа.
-Сервис `db-setup` получает все три файла, PostgreSQL — только пароль
-администратора. FastAPI и Nginx эти файлы не получают. Рабочие секреты
-подготавливаются вручную.
+Ограничьте доступ к файлу доверенными учётными записями. Файл хранится вне репозитория и монтируется только в контейнер PostgreSQL.
 
 ### Запуск
 
-На существующем томе сначала проверьте резервную копию, правила `pg_hba.conf`,
-членство ролей, владельцев и права существующих объектов. Настройка рассчитана
-на выделенный кластер. Она отзывает право `CONNECT` для `PUBLIC` в базах
-`postgres` и `template1`. Другим разрешённым ролям при необходимости выдайте
-права явно.
-
-Выполните из корня проекта в PowerShell. Если команда завершилась с ошибкой,
-остановитесь и устраните причину перед следующим шагом.
+Выполните из корня проекта в PowerShell:
 
 ```powershell
-$dbSecrets = Join-Path $env:LOCALAPPDATA 'PersonalDashboard\secrets'
-$env:DASHBOARD_DB_PASSWORD_FILE = Join-Path $dbSecrets 'db-admin-password.txt'
-$env:DASHBOARD_DB_MIGRATOR_PASSWORD_FILE = Join-Path $dbSecrets 'db-migrator-password.txt'
-$env:DASHBOARD_DB_APP_PASSWORD_FILE = Join-Path $dbSecrets 'db-app-password.txt'
+$env:DASHBOARD_DB_PASSWORD_FILE = Join-Path $env:LOCALAPPDATA 'PersonalDashboard\secrets\db-admin-password.txt'  # Указываем путь к секрету PostgreSQL
 
 docker compose -p personal-dashboard config --quiet  # Проверяем конфигурацию Compose
-
-docker compose -p personal-dashboard run --rm --no-deps -T db-setup --validate-only  # Проверяем файлы до запуска PostgreSQL
-docker compose -p personal-dashboard up -d --wait db  # Дожидаемся готовности PostgreSQL
-docker compose -p personal-dashboard run --rm -T db-setup  # Настраиваем роли без выделения TTY
 
 docker compose -p personal-dashboard up --build --wait  # Собираем и запускаем контейнеры
 
 docker compose -p personal-dashboard ps  # Проверяем состояние контейнеров
 ```
-
-Успешная настройка ролей завершается сообщением `Role setup committed.` и
-нулевым кодом выхода. `/health` проверяет HTTP-приложение. Роли проверяются
-отдельно в тестовом кластере на обычной таблице, созданной мигратором в `public`. Под
-`dashboard_app` должны работать `SELECT`, `INSERT`, `UPDATE`, `DELETE` и
-последовательность. `CREATE`, `ALTER`, `DROP` и `TRUNCATE` должны отклоняться.
-Для обеих ограниченных ролей проверьте отказ подключения к `postgres` и
-`template1`.
-
-Настройку можно повторить последовательно. Она обновляет парольные верификаторы
-мигратора и приложения. Привилегии по умолчанию действуют для новых объектов
-мигратора. Уже созданные объекты и произвольные старые назначения прав требуют
-отдельной проверки. Отзыв `CONNECT` применяется к новым подключениям.
-`PGPASSWORD` передаётся только процессу `psql`. Стандартное журналирование
-текста запросов ограничено в конце транзакции настройки, где передаются
-верификаторы. Для установок с дополнительным аудитом проверяйте его отдельно.
 
 ### Проверка доступности
 
