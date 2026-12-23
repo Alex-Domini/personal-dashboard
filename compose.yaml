@@ -44,6 +44,8 @@ services:
 
   app:
     build: .
+    environment:
+      DASHBOARD_DB_ENABLED: "true"
     networks: [frontend, backend]
     read_only: true
     cap_drop: [ALL]
@@ -62,6 +64,8 @@ services:
       retries: 3
       start_period: 10s
     logging: *local-logging
+    secrets:
+      - db_app_password
 
   db-setup:  # Одноразовый сервис настройки PostgreSQL
     image: docker.io/library/postgres:16.16-trixie@sha256:a58e0deb74f7f4e9241cabc21dc18b9ba9d1e6d311fe099edbfd52fc8692c811  # Используем проверенный образ PostgreSQL

@@ -1,6 +1,9 @@
+from functools import partial
+
 from fastapi import FastAPI
 
 from app.core.config import Settings
+from app.core.database import database_lifespan
 from app.routers.health import router as health_router
 
 
@@ -9,6 +12,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         settings = Settings()
 
     application = FastAPI(
+        lifespan=partial(database_lifespan, settings=settings),
         debug=False,
         docs_url="/docs" if settings.docs_enabled else None,
         redoc_url="/redoc" if settings.docs_enabled else None,
