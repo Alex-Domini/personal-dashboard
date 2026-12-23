@@ -63,6 +63,35 @@ services:
       start_period: 10s
     logging: *local-logging
 
+  db-setup:  # Одноразовый сервис настройки PostgreSQL
+    image: docker.io/library/postgres:16.16-trixie@sha256:a58e0deb74f7f4e9241cabc21dc18b9ba9d1e6d311fe099edbfd52fc8692c811  # Используем проверенный образ PostgreSQL
+    profiles: [setup]  # Запускаем сервис только по запросу
+    entrypoint: ["/bin/sh", "/scripts/setup_roles.sh"]  # Запускаем скрипт настройки ролей
+    depends_on:
+      db:
+        condition: service_healthy
+    networks: [backend]
+    secrets:
+      - db_admin_password
+      - db_migrator_password
+      - db_app_password
+    volumes:
+      - type: bind
+        source: ./scripts/db
+        target: /scripts
+        read_only: true
+        bind:
+          create_host_path: false
+    user: "999:999"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    cpus: 0.50
+    mem_limit: 128m
+    pids_limit: 32
+    restart: "no"
+    logging: *local-logging
+
   db:
     image: docker.io/library/postgres:16.16-trixie@sha256:a58e0deb74f7f4e9241cabc21dc18b9ba9d1e6d311fe099edbfd52fc8692c811
     command: [postgres, -c, max_connections=40, -c, shared_buffers=64MB]
@@ -97,6 +126,10 @@ networks:
 volumes:
   pgdata:
 
-secrets:
-  db_admin_password:
-    file: "${DASHBOARD_DB_PASSWORD_FILE:?Set DASHBOARD_DB_PASSWORD_FILE to the password file outside this repository}"
+secrets:  # Объявляем секреты проекта
+  db_admin_password:  # Секрет администратора
+    file: "${DASHBOARD_DB_PASSWORD_FILE:?Set DASHBOARD_DB_PASSWORD_FILE to the password file outside this repository}"  # Путь к файлу администратора
+  db_migrator_password:  # Секрет мигратора
+    file: "${DASHBOARD_DB_MIGRATOR_PASSWORD_FILE:?Set DASHBOARD_DB_MIGRATOR_PASSWORD_FILE}"  # Путь к файлу мигратора
+  db_app_password:  # Секрет приложения
+    file: "${DASHBOARD_DB_APP_PASSWORD_FILE:?Set DASHBOARD_DB_APP_PASSWORD_FILE}"  # Путь к файлу приложения
