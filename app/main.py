@@ -4,6 +4,7 @@ from fastapi import FastAPI
 
 from app.core.config import Settings
 from app.core.database import database_lifespan
+from app.routers.habit import router as habit_router
 from app.routers.health import router as health_router
 from app.routers.profile import router as profile_router
 
@@ -21,6 +22,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     application.include_router(health_router)
     application.include_router(profile_router)
+    application.include_router(habit_router)
     return application
 
 

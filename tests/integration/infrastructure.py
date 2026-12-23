@@ -7,6 +7,7 @@ import re
 import secrets
 import subprocess
 import sys
+import time
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
@@ -427,3 +428,153 @@ def test_profile_lifecycle_through_nginx(stack: Infrastructure) -> None:
         }
         assert client.get("/profile").json() == response.json()
     assert stack.sql("SELECT count(*) FROM public.user_profile") == "1"
+
+
+@pytest.fixture
+def habit_client(stack: Infrastructure) -> Iterator[httpx.Client]:
+    address = stack.compose("port", "nginx", "8080")
+    assert address.startswith("127.0.0.1:")
+
+    def pace_requests(_request: httpx.Request) -> None:
+        # Respect the production Nginx rate of ten requests per second across tests.
+        time.sleep(0.11)
+
+    with httpx.Client(
+        base_url=f"http://{address}", trust_env=False, timeout=5,
+        event_hooks={"request": [pace_requests]},
+    ) as client:
+        yield client
+
+
+def concurrent_habit_requests(
+    client: httpx.Client, *requests: tuple[str, str]
+) -> list[httpx.Response]:
+    barrier = Barrier(len(requests), timeout=5)
+
+    def send(request: tuple[str, str]) -> httpx.Response:
+        method, path = request
+        barrier.wait()
+        return client.request(method, path)
+
+    with ThreadPoolExecutor(max_workers=len(requests)) as executor:
+        return list(executor.map(send, requests))
+
+
+def test_habit_lifecycle_through_nginx(stack: Infrastructure, habit_client: httpx.Client) -> None:
+    response = habit_client.post("/habits", json={"name": " Reading ", "description": "Daily"})
+    assert response.status_code == 201
+    first = response.json()
+    assert first == {"id": first["id"], "name": "Reading", "description": "Daily"}
+    response = habit_client.post("/habits", json={"name": " Walking "})
+    assert response.status_code == 201
+    second = response.json()
+    path = f"/habits/{first['id']}"
+    detail = habit_client.get(path)
+    assert detail.status_code == 200 and detail.json() == first
+    edited = habit_client.put(path, json={"name": "Read a book", "description": None})
+    assert edited.status_code == 200
+    first = edited.json()
+    assert first == {"id": first["id"], "name": "Read a book", "description": None}
+
+    completion = f"{path}/completions/2000-01-02"
+    marks = concurrent_habit_requests(habit_client, ("PUT", completion), ("PUT", completion))
+    assert all(mark.status_code == 204 and not mark.content for mark in marks)
+    assert habit_client.put(f"{path}/completions/2000-01-01").status_code == 204
+    assert habit_client.put(f"{path}/completions/1999-12-31").status_code == 204
+    future = habit_client.put(f"{path}/completions/9999-12-31")
+    assert future.status_code == 422
+    assert future.json() == {"detail": "Completion date cannot be in the future"}
+
+    daily = habit_client.get("/habits", params={"date": "2000-01-02", "limit": 1})
+    assert daily.status_code == 200
+    assert daily.headers["cache-control"] == "no-store"
+    assert daily.json() == {
+        "date": "2000-01-02",
+        "items": [{**first, "completed": True}],
+        "next_after_id": first["id"],
+    }
+    next_day_page = habit_client.get(
+        "/habits", params={"date": "2000-01-02", "after_id": first["id"], "limit": 1}
+    )
+    assert next_day_page.status_code == 200
+    assert next_day_page.json() == {
+        "date": "2000-01-02",
+        "items": [{**second, "completed": False}],
+        "next_after_id": None,
+    }
+    future_day = habit_client.get("/habits", params={"date": "9999-12-31"})
+    assert future_day.status_code == 200
+    assert all(not item["completed"] for item in future_day.json()["items"])
+
+    period = {"start_date": "2000-01-01", "end_date": "2000-01-02"}
+    history = habit_client.get("/habits/history", params={**period, "limit": 1})
+    assert history.status_code == 200
+    assert history.json() == {
+        **period,
+        "items": [{**first, "completed_dates": ["2000-01-01", "2000-01-02"]}],
+        "next_after_id": first["id"],
+    }
+    next_history = habit_client.get(
+        "/habits/history", params={**period, "after_id": first["id"], "limit": 1}
+    )
+    assert next_history.status_code == 200
+    assert next_history.json() == {
+        **period,
+        "items": [{**second, "completed_dates": []}],
+        "next_after_id": None,
+    }
+    too_long = habit_client.get(
+        "/habits/history", params={"start_date": "2000-01-01", "end_date": "2001-01-01"}
+    )
+    assert too_long.status_code == 422
+    assert stack.sql(
+        "SELECT pg_get_constraintdef(oid) FROM pg_constraint "
+        "WHERE conrelid = 'public.habit_completions'::regclass AND contype = 'p'"
+    ) == "PRIMARY KEY (habit_id, completed_on)"
+
+    assert habit_client.delete(completion).status_code == 204
+    assert habit_client.delete(completion).status_code == 204
+    day_after_unmark = habit_client.get("/habits", params={"date": "2000-01-02"})
+    assert day_after_unmark.status_code == 200
+    assert day_after_unmark.json()["items"] == [
+        {**first, "completed": False}, {**second, "completed": False}
+    ]
+    assert stack.sql("SELECT count(*) FROM public.habit_completions") == "2"
+    assert habit_client.delete(path).status_code == 204
+    assert habit_client.get(path).status_code == 404
+    assert stack.sql("SELECT count(*) FROM public.habit_completions") == "0"
+    assert habit_client.delete(f"/habits/{second['id']}").status_code == 204
+
+
+def test_habit_request_limit_through_nginx(habit_client: httpx.Client) -> None:
+    body = b'{"name":"Streamed habit"}'
+
+    def chunks(size: int) -> Iterator[bytes]:
+        yield body.ljust(8192)
+        yield b" " * (size - 8192)
+
+    headers = {"Content-Type": "application/json"}
+    rejected = habit_client.post("/habits", headers=headers, content=chunks(16 * 1024 + 1))
+    assert "content-length" not in rejected.request.headers
+    assert rejected.request.headers["transfer-encoding"] == "chunked"
+    assert rejected.status_code == 413
+
+    accepted = habit_client.post("/habits", headers=headers, content=chunks(16 * 1024))
+    assert "content-length" not in accepted.request.headers
+    assert accepted.status_code == 201
+    assert habit_client.delete(f"/habits/{accepted.json()['id']}").status_code == 204
+
+
+def test_habit_delete_racing_with_mark(stack: Infrastructure, habit_client: httpx.Client) -> None:
+    for _ in range(3):
+        created = habit_client.post("/habits", json={"name": "Concurrent habit"})
+        assert created.status_code == 201
+        path = f"/habits/{created.json()['id']}"
+        completion = f"{path}/completions/2000-01-01"
+        removed, marked = concurrent_habit_requests(
+            habit_client, ("DELETE", path), ("PUT", completion)
+        )
+        assert removed.status_code == 204
+        assert marked.status_code in {204, 404}
+        assert habit_client.put(completion).status_code == 404
+    assert stack.sql("SELECT count(*) FROM public.habit_completions") == "0"
