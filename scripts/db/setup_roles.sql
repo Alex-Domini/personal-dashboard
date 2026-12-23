@@ -41,6 +41,23 @@ GRANT CONNECT ON DATABASE dashboard TO dashboard_app;
 GRANT USAGE, CREATE ON SCHEMA public TO dashboard_migrator;
 GRANT USAGE ON SCHEMA public TO dashboard_app;
 
+CREATE SCHEMA IF NOT EXISTS dashboard_migrations AUTHORIZATION dashboard_migrator;
+
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1
+        FROM pg_namespace
+        WHERE nspname = 'dashboard_migrations'
+          AND nspowner = 'dashboard_migrator'::regrole
+    ) THEN
+        RAISE EXCEPTION 'Unexpected owner of the migration schema';
+    END IF;
+END;
+$$;
+
+REVOKE ALL ON SCHEMA dashboard_migrations FROM PUBLIC, dashboard_app;
+
 ALTER DEFAULT PRIVILEGES FOR ROLE dashboard_migrator IN SCHEMA public
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO dashboard_app;
 

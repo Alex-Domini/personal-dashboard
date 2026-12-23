@@ -1,7 +1,13 @@
 **
 !Dockerfile
 !requirements.txt
+!requirements-migrations.txt
 !constraints-container.txt
+!alembic.ini
 !app/
 app/**
 !app/**/*.py
+!migrations/
+migrations/**
+!migrations/**/*.py
+!migrations/script.py.mako
