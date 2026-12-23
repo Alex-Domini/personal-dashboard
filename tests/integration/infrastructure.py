@@ -1,0 +1,349 @@
+"""Opt-in infrastructure tests. Run this file explicitly with pytest."""
+
+import http.client
+import json
+import os
+import re
+import secrets
+import subprocess
+import sys
+from collections.abc import Iterator
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from uuid import uuid4
+
+import pytest
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+PROJECT_LABEL = "com.docker.compose.project"
+SECRET_ACCESS = {
+    "db": {"db_admin_password"},
+    "db-setup": {"db_admin_password", "db_migrator_password", "db_app_password"},
+    "migrate": {"db_migrator_password"},
+    "app": {"db_app_password"},
+    "nginx": set(),
+}
+SECRET_VARIABLES = {
+    "db_admin_password": "DASHBOARD_DB_PASSWORD_FILE",
+    "db_migrator_password": "DASHBOARD_DB_MIGRATOR_PASSWORD_FILE",
+    "db_app_password": "DASHBOARD_DB_APP_PASSWORD_FILE",
+}
+
+
+class CommandFailed(RuntimeError):
+    pass
+
+
+class Infrastructure:
+    def __init__(self, directory: Path) -> None:
+        self.project = f"dashboard-it-{uuid4().hex}"
+        self.env = {
+            name: value
+            for name, value in os.environ.items()
+            if not name.upper().startswith("COMPOSE_")
+        }
+        self.passwords = {name: secrets.token_hex(32) for name in SECRET_VARIABLES}
+        for name, variable in SECRET_VARIABLES.items():
+            path = directory / name
+            path.write_bytes(self.passwords[name].encode("ascii") + b"\n")
+            if os.name != "nt":
+                path.chmod(0o444)
+            self.env[variable] = str(path)
+
+        env_file = directory / "compose.env"
+        env_file.touch()
+        self.compose_args = (
+            "docker", "compose", "--env-file", str(env_file),
+            "--project-name", self.project, "--profile", "setup",
+            "--profile", "migrations", "-f", str(ROOT / "compose.yaml"),
+        )
+
+    def command(
+        self, *args: str, stdin: str | None = None, timeout: int = 120
+    ) -> str:
+        try:
+            result = subprocess.run(
+                args, env=self.env, cwd=ROOT, input=stdin, timeout=timeout,
+                capture_output=True, encoding="utf-8", errors="replace", check=False,
+            )
+        except subprocess.TimeoutExpired:
+            raise CommandFailed(f"{args[0]} exceeded its {timeout}s timeout") from None
+        if result.returncode:
+            output = self.redact(result.stdout + "\n" + result.stderr).strip()
+            raise CommandFailed(f"{args[0]} exited with {result.returncode}\n{output}")
+        return self.redact(result.stdout).strip()
+
+    def redact(self, output: str) -> str:
+        for password in self.passwords.values():
+            output = output.replace(password, "[redacted]")
+        return output
+
+    def compose(
+        self, *args: str, stdin: str | None = None, timeout: int = 120
+    ) -> str:
+        return self.command(
+            *self.compose_args, "-f", str(HERE / "compose.yaml"), *args,
+            stdin=stdin, timeout=timeout,
+        )
+
+    def validate_config(self) -> None:
+        base = json.loads(self.command(*self.compose_args, "config", "--format", "json"))
+        config = json.loads(self.compose("config", "--format", "json"))
+        assert config["name"] == self.project
+        assert set(config["services"]) == set(SECRET_ACCESS)
+        for source in (base, config):
+            for service in ("db", "app"):
+                assert not source["services"][service].get("ports"), service
+        for service, secrets in SECRET_ACCESS.items():
+            spec = config["services"][service]
+            assert not spec.get("container_name")
+            assert not spec.get("network_mode")
+            assert {item["source"] for item in spec.get("secrets", [])} == secrets
+            if "build" in spec:
+                assert "image" not in spec
+        assert [
+            mount["source"]
+            for mount in config["services"]["db"]["volumes"]
+            if mount["type"] == "volume" and mount["target"] == "/var/lib/postgresql/data"
+        ] == ["pgdata"]
+        ports = config["services"]["nginx"]["ports"]
+        assert len(ports) == 1
+        assert ports[0]["host_ip"] == "127.0.0.1"
+        assert ports[0].get("published") in (None, "0")
+        for kind in ("networks", "volumes"):
+            for name, spec in config[kind].items():
+                assert not spec.get("external")
+                assert spec["name"] == f"{self.project}_{name}"
+        for name in SECRET_VARIABLES:
+            assert Path(config["secrets"][name]["file"]) == Path(
+                self.env[SECRET_VARIABLES[name]]
+            )
+
+    def resources(self, kind: str) -> list[str]:
+        selector = f"label={PROJECT_LABEL}={self.project}"
+        if kind == "container":
+            args = ("ls", "--all", "--quiet", "--no-trunc", "--filter", selector)
+        elif kind == "network":
+            args = ("ls", "--no-trunc", "--format", "{{.ID}}", "--filter", selector)
+        elif kind == "volume":
+            args = ("ls", "--quiet", "--filter", selector)
+        else:
+            args = (
+                "ls", "--format", "{{.Repository}}:{{.Tag}}",
+                "--filter", f"reference={self.project}-*",
+            )
+        return self.command("docker", kind, *args).splitlines()
+
+    def inspect(self, kind: str, resource: str, expression: str) -> str:
+        return self.command("docker", kind, "inspect", "--format", expression, resource)
+
+    def anonymous_volumes(self, container: str) -> list[str]:
+        mounts = json.loads(self.inspect("container", container, "{{json .Mounts}}"))
+        anonymous = []
+        for mount in mounts:
+            if mount["Type"] != "volume":
+                continue
+            name = mount["Name"]
+            labels = json.loads(self.inspect("volume", name, "{{json .Labels}}")) or {}
+            if labels.get(PROJECT_LABEL) == self.project:
+                continue
+            if (
+                PROJECT_LABEL in labels
+                or "com.docker.volume.anonymous" not in labels
+                or not re.fullmatch(r"[0-9a-f]{64}", name)
+            ):
+                raise CommandFailed("Refusing to remove a container with an unverified volume")
+            attached = self.command(
+                "docker", "container", "ls", "--all", "--quiet", "--no-trunc",
+                "--filter", f"volume={name}",
+            )
+            if attached.splitlines() != [container]:
+                raise CommandFailed("Refusing to remove a shared anonymous volume")
+            anonymous.append(name)
+        return anonymous
+
+    def cleanup(self) -> None:
+        errors: list[Exception] = []
+        for kind in ("container", "network", "volume", "image"):
+            try:
+                resources = self.resources(kind)
+            except CommandFailed as error:
+                errors.append(error)
+                continue
+            for resource in resources:
+                try:
+                    label_source = ".Labels" if kind in ("network", "volume") else ".Config.Labels"
+                    owner = self.inspect(
+                        kind, resource, f'{{{{index {label_source} "{PROJECT_LABEL}"}}}}'
+                    )
+                    if owner != self.project:
+                        raise CommandFailed(f"Refusing to remove {kind} with a different owner")
+                    anonymous = self.anonymous_volumes(resource) if kind == "container" else []
+                    flags = ("--force", "--volumes") if kind == "container" else ()
+                    self.command("docker", kind, "rm", *flags, resource)
+                    for name in anonymous:
+                        remaining = self.command(
+                            "docker", "volume", "ls", "--quiet", "--filter", f"name={name}"
+                        )
+                        if name in remaining.splitlines():
+                            raise CommandFailed("Anonymous test volume was not removed")
+                except CommandFailed as error:
+                    errors.append(error)
+        if errors:
+            raise ExceptionGroup(f"Cleanup failed for {self.project}", errors)
+        self.assert_empty()
+
+    def assert_empty(self) -> None:
+        for kind in ("container", "network", "volume", "image"):
+            assert not self.resources(kind), f"{kind} resources found for {self.project}"
+
+    def sql(self, query: str) -> str:
+        return self.compose(
+            "exec", "-T", "db", "psql", "-XAtw", "-v", "ON_ERROR_STOP=1",
+            "-U", "dashboard_admin", "-d", "dashboard", "-c", query,
+        )
+
+    def database_probe(self, service: str, action: str) -> None:
+        if service == "migrate":
+            args = ("run", "-T", "--no-deps", "--entrypoint", "python", service)
+        else:
+            args = ("exec", "-T", service, "python")
+        script = (HERE / "database_probe.py").read_text(encoding="utf-8")
+        self.compose(*args, "-", service, action, stdin=script)
+
+
+@pytest.fixture(scope="session")
+def infrastructure() -> Iterator[Infrastructure]:
+    with TemporaryDirectory(prefix="dashboard-it-") as directory:
+        project = Infrastructure(Path(directory))
+        project.validate_config()
+        project.assert_empty()
+        try:
+            yield project
+        finally:
+            project.cleanup()
+            print(f"Verified cleanup for {project.project}")
+
+
+@pytest.fixture(scope="session")
+def database(infrastructure: Infrastructure) -> Infrastructure:
+    project = infrastructure
+    project.compose("up", "-d", "--wait", "--wait-timeout", "90", "db")
+    assert project.sql(
+        "SELECT (SELECT count(*) FROM pg_roles WHERE rolname IN "
+        "('dashboard_app', 'dashboard_migrator')), "
+        "to_regnamespace('dashboard_migrations') IS NULL"
+    ) == "0|t"
+
+    role_state = (
+        "SELECT oid, rolname, rolcanlogin FROM pg_roles WHERE rolname IN "
+        "('dashboard_app', 'dashboard_migrator') ORDER BY rolname"
+    )
+    project.compose("run", "-T", "--no-deps", "db-setup")
+    first_setup = project.sql(role_state)
+    assert [row.split("|")[1:] for row in first_setup.splitlines()] == [
+        ["dashboard_app", "t"], ["dashboard_migrator", "t"]
+    ]
+    project.compose("run", "-T", "--no-deps", "db-setup")
+    assert project.sql(role_state) == first_setup
+    assert project.sql(
+        "SELECT to_regclass('dashboard_migrations.alembic_version') IS NULL"
+    ) == "t"
+    return project
+
+
+@pytest.fixture(scope="session")
+def migrated(database: Infrastructure) -> Infrastructure:
+    database.compose("build", "migrate", timeout=600)
+    for _ in range(2):
+        database.compose("run", "-T", "--no-deps", "migrate")
+        database.database_probe("migrate", "head")
+    return database
+
+
+@pytest.fixture(scope="session")
+def stack(migrated: Infrastructure) -> Infrastructure:
+    migrated.compose("build", "app", "nginx", timeout=600)
+    migrated.compose("up", "-d", "--wait", "--wait-timeout", "90", "nginx")
+    return migrated
+
+
+@pytest.fixture(scope="session")
+def probe_table(stack: Infrastructure) -> Infrastructure:
+    stack.database_probe("migrate", "create-fixture")
+    return stack
+
+
+def test_clean_bootstrap_and_repeatable_migrations(migrated: Infrastructure) -> None:
+    assert migrated.sql(
+        "SELECT pg_get_userbyid(nspowner) FROM pg_namespace "
+        "WHERE nspname = 'dashboard_migrations'"
+    ) == "dashboard_migrator"
+
+
+def test_database_crud(probe_table: Infrastructure) -> None:
+    probe_table.database_probe("app", "crud")
+
+
+def test_database_rollback(probe_table: Infrastructure) -> None:
+    probe_table.database_probe("app", "rollback")
+
+
+@pytest.mark.parametrize("action", ["create", "alter", "drop", "truncate", "migration-schema"])
+def test_database_permission_denied(probe_table: Infrastructure, action: str) -> None:
+    probe_table.database_probe("app", action)
+
+
+def test_secret_mounts_and_unpublished_ports(stack: Infrastructure) -> None:
+    checked = set()
+    for container in stack.resources("container"):
+        service = stack.inspect(
+            "container", container, '{{index .Config.Labels "com.docker.compose.service"}}'
+        )
+        mounts = json.loads(stack.inspect("container", container, "{{json .Mounts}}"))
+        actual = set()
+        for mount in mounts:
+            destination = mount["Destination"]
+            assert destination != "/run/secrets"
+            if destination.startswith("/run/secrets/"):
+                assert not mount["RW"]
+                actual.add(destination.removeprefix("/run/secrets/"))
+        assert actual == SECRET_ACCESS[service], service
+        checked.add(service)
+        if service in ("app", "db"):
+            mode = stack.inspect("container", container, "{{.HostConfig.NetworkMode}}")
+            bindings = stack.inspect("container", container, "{{json .HostConfig.PortBindings}}")
+            ports = stack.inspect("container", container, "{{json .NetworkSettings.Ports}}")
+            assert mode != "host" and not json.loads(bindings)
+            assert not any((json.loads(ports) or {}).values())
+    assert checked == set(SECRET_ACCESS)
+
+
+def test_nginx_health(stack: Infrastructure) -> None:
+    host, port = stack.compose("port", "nginx", "8080").rsplit(":", 1)
+    assert host == "127.0.0.1"
+    connection = http.client.HTTPConnection(host, int(port), timeout=5)
+    try:
+        connection.request("GET", "/health")
+        response = connection.getresponse()
+        assert response.status == 200
+        assert response.getheader("Server", "").startswith("nginx")
+        assert json.loads(response.read(1024)) == {"status": "ok"}
+    finally:
+        connection.close()
+    if os.environ.get("DASHBOARD_INTEGRATION_FAIL_AFTER_START") == "1":
+        pytest.fail("Intentional failure after startup to verify resource cleanup")
+
+
+def test_command_diagnostics_redact_passwords(infrastructure: Infrastructure) -> None:
+    with pytest.raises(CommandFailed) as error:
+        infrastructure.command(
+            sys.executable, "-c",
+            "import sys; lines = sys.stdin.readlines(); "
+            "sys.stdout.writelines(lines); sys.stderr.writelines(lines); sys.exit(1)",
+            stdin="\n".join(infrastructure.passwords.values()),
+        )
+    message = str(error.value)
+    assert message.count("[redacted]") == 2 * len(SECRET_VARIABLES)
+    assert not any(password in message for password in infrastructure.passwords.values())
