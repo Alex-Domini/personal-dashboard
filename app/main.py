@@ -5,6 +5,7 @@ from fastapi import FastAPI
 from app.core.config import Settings
 from app.core.database import database_lifespan
 from app.routers.health import router as health_router
+from app.routers.profile import router as profile_router
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -19,6 +20,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         openapi_url="/openapi.json" if settings.docs_enabled else None,
     )
     application.include_router(health_router)
+    application.include_router(profile_router)
     return application
 
 

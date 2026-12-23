@@ -8,10 +8,14 @@ import secrets
 import subprocess
 import sys
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Barrier
 from uuid import uuid4
 
+import httpx
 import pytest
 
 HERE = Path(__file__).resolve().parent
@@ -347,3 +351,79 @@ def test_command_diagnostics_redact_passwords(infrastructure: Infrastructure) ->
     message = str(error.value)
     assert message.count("[redacted]") == 2 * len(SECRET_VARIABLES)
     assert not any(password in message for password in infrastructure.passwords.values())
+
+
+def test_profile_migration_creates_only_persisted_fields(migrated: Infrastructure) -> None:
+    columns = migrated.sql(
+        "SELECT column_name, data_type, is_nullable FROM information_schema.columns "
+        "WHERE table_schema = 'public' AND table_name = 'user_profile' "
+        "ORDER BY ordinal_position"
+    )
+    assert columns.splitlines() == ["id|smallint|NO", "birth_date|date|NO", "interests|ARRAY|NO"]
+
+
+def test_profile_lifecycle_through_nginx(stack: Infrastructure) -> None:
+    address = stack.compose("port", "nginx", "8080")
+    assert address.startswith("127.0.0.1:")
+    first = {"birth_date": "2000-01-01", "interests": ["  Reading ", "Cycling"]}
+    second = {"birth_date": "2001-01-01", "interests": ["Music"]}
+    updated = {"birth_date": "1999-01-01", "interests": []}
+    today = datetime.now(UTC).date()
+
+    with httpx.Client(base_url=f"http://{address}", trust_env=False, timeout=5) as client:
+        assert client.get("/profile").status_code == 404
+        assert client.put("/profile", json=updated).status_code == 404
+
+        barrier = Barrier(2, timeout=5)
+
+        def create(payload: dict[str, str | list[str]]) -> httpx.Response:
+            barrier.wait()
+            return client.post("/profile", json=payload)
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            responses = list(executor.map(create, (first, second)))
+        assert sorted(response.status_code for response in responses) == [201, 409]
+
+        winner, expected = (
+            (responses[0], first) if responses[0].status_code == 201 else (responses[1], second)
+        )
+        birth_date = expected["birth_date"]
+        interests = expected["interests"]
+        assert isinstance(birth_date, str) and isinstance(interests, list)
+        assert winner.headers["cache-control"] == "no-store"
+        assert winner.json() == {
+            "birth_date": birth_date,
+            "interests": [interest.strip() for interest in interests],
+            "age": today.year - int(birth_date[:4]),
+            "zodiac_sign": "capricorn",
+        }
+        read = client.get("/profile")
+        assert read.status_code == 200
+        assert read.headers["cache-control"] == "no-store"
+        assert read.json() == winner.json()
+
+        invalid_update = client.put(
+            "/profile",
+            json={"birth_date": "2002-03-12", "interests": [{"nested": "private-test-value"}]},
+        )
+        assert invalid_update.status_code == 422
+        assert invalid_update.headers["cache-control"] == "no-store"
+        assert invalid_update.json() == {"detail": "Invalid profile data"}
+
+        future_birth_date = client.put(
+            "/profile", json={"birth_date": "9999-12-31", "interests": []}
+        )
+        assert future_birth_date.status_code == 422
+        assert future_birth_date.json() == {"detail": "Birth date cannot be in the future"}
+        assert client.get("/profile").json() == winner.json()
+
+        response = client.put("/profile", json=updated)
+        assert response.status_code == 200
+        assert response.headers["cache-control"] == "no-store"
+        assert response.json() == {
+            **updated,
+            "age": today.year - 1999,
+            "zodiac_sign": "capricorn",
+        }
+        assert client.get("/profile").json() == response.json()
+    assert stack.sql("SELECT count(*) FROM public.user_profile") == "1"
