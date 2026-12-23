@@ -96,6 +96,25 @@ services:
     restart: "no"
     logging: *local-logging
 
+  migrate:
+    build:
+      context: .
+      target: migrations
+    profiles: [migrations]
+    depends_on:
+      db:
+        condition: service_healthy
+    networks: [backend]
+    secrets: [db_migrator_password]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    cpus: 0.50
+    mem_limit: 128m
+    pids_limit: 32
+    restart: "no"
+    logging: *local-logging
+
   db:
     image: docker.io/library/postgres:16.16-trixie@sha256:a58e0deb74f7f4e9241cabc21dc18b9ba9d1e6d311fe099edbfd52fc8692c811
     command: [postgres, -c, max_connections=40, -c, shared_buffers=64MB]
