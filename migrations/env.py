@@ -11,7 +11,7 @@ from sqlalchemy.pool import NullPool
 
 from app.core.base import Base
 from app.core.database import read_db_password
-from app.models import habit, profile  # noqa: F401  -- register models on Base.metadata
+from app.models import adaptation, entertainment, habit, news, profile  # noqa: F401
 
 VERSION_SCHEMA = "dashboard_migrations"
 MIGRATOR_SECRET = Path("/run/secrets/db_migrator_password")

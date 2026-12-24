@@ -1,24 +1,14 @@
-import re
 from datetime import date
 from typing import Annotated
 
 from pydantic import (
     BaseModel,
-    BeforeValidator,
     ConfigDict,
     Field,
     StringConstraints,
     field_validator,
 )
 
-
-def parse_calendar_date(value: object) -> date:
-    if not isinstance(value, str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value):
-        raise ValueError("Expected a date in YYYY-MM-DD format")
-    return date.fromisoformat(value)
-
-
-CalendarDate = Annotated[date, BeforeValidator(parse_calendar_date)]
 HabitId = Annotated[int, Field(gt=0, le=2**63 - 1)]
 PageLimit = Annotated[int, Field(ge=1, le=50)]
 HabitName = Annotated[
