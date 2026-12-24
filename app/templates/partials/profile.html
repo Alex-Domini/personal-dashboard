@@ -1,0 +1,42 @@
+<section id="profile-panel" class="profile-card" aria-label="Профиль" data-refresh="/ui/profile" hx-sync="this:replace">
+  <div class="profile-details">
+    {% if profile %}
+      <div class="profile-summary">
+        <strong>Мой профиль</strong>
+        <span>Возраст: {{ profile.age }}</span>
+        <span class="badge positive">{{ zodiac[profile.zodiac_sign] }}</span>
+      </div>
+      {% if profile.interests %}
+        <ul class="interest-list" aria-label="Интересы">
+          {% for interest in profile.interests[:4] %}<li>{{ interest }}</li>{% endfor %}
+          {% if profile.interests|length > 4 %}
+            <li title="Все интересы доступны в профиле">+{{ profile.interests|length - 4 }}</li>
+          {% endif %}
+        </ul>
+      {% endif %}
+    {% else %}
+      <strong>Мой профиль</strong>
+      <p class="muted">Добавьте дату рождения и интересы.</p>
+    {% endif %}
+  </div>
+  <button class="button compact" type="button" data-open-dialog="profile-dialog">
+    {{ "Редактировать" if profile else "Создать профиль" }}
+  </button>
+  <dialog id="profile-dialog" aria-labelledby="profile-form-title">
+    <form method="post" action="/profile" data-form="profile" data-method="{{ 'PUT' if profile else 'POST' }}" class="form">
+      <h2 id="profile-form-title">{{ "Редактировать профиль" if profile else "Создать профиль" }}</h2>
+      <label>Дата рождения
+        <input name="birth_date" type="date" required max="{{ today }}" value="{{ profile.birth_date if profile else '' }}">
+      </label>
+      <label>Интересы
+        <textarea name="interests" rows="4" maxlength="1300" aria-describedby="interest-hint">{{ profile.interests|join('\n') if profile else '' }}</textarea>
+      </label>
+      <p id="interest-hint" class="muted">Один интерес на строку, до 20. До 64 символов каждый.</p>
+      <p class="form-error" data-form-error role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button class="button" type="button" data-close-dialog>Отмена</button>
+        <button class="button primary" type="submit">Сохранить</button>
+      </div>
+    </form>
+  </dialog>
+</section>

@@ -74,6 +74,15 @@ class HabitRepository:
         statement = habit_page(after_id, limit).add_columns(completed)
         return (await self.session.execute(statement)).tuples().all()
 
+    async def calendar_summary(self, start: date, end: date) -> tuple[int, dict[date, int]]:
+        day = HabitCompletion.completed_on
+        counts = (
+            select(day, func.count()).where(day.between(start, end)).group_by(day)
+        )
+        total = await self.session.scalar(select(func.count()).select_from(Habit))
+        result = await self.session.execute(counts)
+        return total or 0, dict(result.tuples().all())
+
     async def history(
         self, start_date: date, end_date: date, after_id: int | None, limit: int
     ) -> Sequence[tuple[Habit, list[date] | None]]:

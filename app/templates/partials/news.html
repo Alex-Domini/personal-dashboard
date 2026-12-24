@@ -1,0 +1,76 @@
+<div id="news-panel" class="card news-panel" hx-sync="this:replace"
+     data-refresh="/ui/news?view={{ view }}{% if offset %}&amp;offset={{ offset }}{% endif %}">
+  <div class="news-header">
+    <h3 class="card-title"><span class="glyph" aria-hidden="true">▤</span> Новостная лента</h3>
+    <div class="news-actions" role="group" aria-label="Вид ленты">
+      {% for key, label in (("recommended", "Подборка"), ("all", "Все")) %}
+      <button type="button" class="button compact" aria-pressed="{{ 'true' if view == key else 'false' }}"
+              hx-get="/ui/news?view={{ key }}" hx-target="#news-panel" hx-swap="outerHTML">{{ label }}</button>
+      {% endfor %}
+    </div>
+  </div>
+  <div class="news-status">
+    <p>
+      {% if status.mode == "cached" %}Сохранённые новости
+      {% elif status.mode == "fresh" %}Лента обновлена
+      {% else %}В ленте пока нет публикаций{% endif %}
+      {% if status.last_success_at %}<span class="muted"> · {{ format_date(status.last_success_at) }}</span>{% endif %}
+    </p>
+    <details class="source-status">
+      <summary>Источники</summary>
+      <ul>{% for source, outcome in sources %}<li>{{ source }} — {{ outcome }}</li>{% endfor %}</ul>
+    </details>
+  </div>
+  {% if view == "recommended" and not profile_exists %}
+    <p class="muted news-hint">Добавьте интересы в профиле, чтобы настроить подборку.</p>
+  {% endif %}
+  {% if items %}
+    <div class="news-list">
+    {% for item in items %}
+      {% set url = trusted_link(item.url, item.source) %}
+      <article class="news-item">
+        <h4>
+          {% if url %}<a href="{{ url }}" target="_blank" rel="noopener noreferrer">{{ item.title }}</a>
+          {% else %}{{ item.title }}{% endif %}
+        </h4>
+        <p class="news-meta">
+          <span>{{ item.source }}</span><span aria-hidden="true">·</span>
+          <time datetime="{{ item.published_at.isoformat() }}">{{ format_date(item.published_at) }}</time>
+          <span aria-hidden="true">·</span><span>{{ categories[item.category] }}</span>
+        </p>
+        <div class="news-item-footer">
+          {% if view == "recommended" %}
+            {% if item.reason.matches_interest %}
+              <span class="badge positive">Соответствует интересам{% if item.reason.adaptation_weight < 0 %} · вес снижен оценками{% elif item.reason.adaptation_weight > 0 %} · вес повышен оценками{% endif %}</span>
+            {% elif item.reason.adaptation_weight > 0 %}
+              <span class="badge accent">Поднято оценками категории</span>
+            {% elif item.reason.adaptation_weight < 0 %}
+              <span class="badge accent">Вес снижен оценками категории</span>
+            {% else %}
+              <span class="badge">В подборке по дате публикации</span>
+            {% endif %}
+          {% endif %}
+          <div class="vote-actions" role="group" aria-label="Оценка новости">
+            <button class="button compact" type="button" data-action="vote" data-id="{{ item.id }}" data-vote="interesting"
+                    aria-pressed="{{ 'true' if votes.get(item.id) == 1 else 'false' }}"
+                    {% if votes.get(item.id) == -1 %}disabled{% endif %}>Интересно</button>
+            <button class="button compact" type="button" data-action="vote" data-id="{{ item.id }}" data-vote="not_interesting"
+                    aria-pressed="{{ 'true' if votes.get(item.id) == -1 else 'false' }}"
+                    {% if votes.get(item.id) == 1 %}disabled{% endif %}>Не интересно</button>
+          </div>
+        </div>
+      </article>
+    {% endfor %}
+    </div>
+  {% else %}
+    <div class="empty news-empty">{{ "На этой странице нет публикаций." if offset else "Обновите ленту, чтобы загрузить публикации из доступных источников." }}</div>
+  {% endif %}
+  <div class="news-footer">
+    <button class="button" type="button" data-action="refresh-news">↻ Обновить ленту</button>
+    <button class="button text-button" type="button" data-action="reset-adaptation">Сбросить оценки</button>
+    <div class="pagination">
+      {% if offset %}<button type="button" class="button compact" hx-get="/ui/news?view={{ view }}" hx-target="#news-panel" hx-swap="outerHTML">К началу</button>{% endif %}
+      {% if next_offset is not none %}<button type="button" class="button compact" hx-get="/ui/news?view={{ view }}&amp;offset={{ next_offset }}" hx-target="#news-panel" hx-swap="outerHTML">Далее ›</button>{% endif %}
+    </div>
+  </div>
+</div>

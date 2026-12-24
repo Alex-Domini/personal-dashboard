@@ -1,0 +1,15 @@
+{% if page.items %}
+<ul class="history-list">
+  {% for item in page.items %}
+    <li><strong>{{ item.name }}</strong>
+    {% if item.completed_dates %}
+    <p>{{ item.completed_dates | map('string') | join(' · ') }}</p>
+    {% else %}<p class="muted">За этот период отметок нет.</p>{% endif %}
+    </li>
+  {% endfor %}
+</ul>
+{% if page.next_after_id %}
+<button class="button compact" type="button" hx-get="/ui/history?start_date={{ page.start_date }}&amp;end_date={{ page.end_date }}&amp;after_id={{ page.next_after_id }}"
+        hx-target="#habit-history" hx-swap="innerHTML" hx-sync="#habit-history:replace">Следующая страница</button>
+{% endif %}
+{% else %}<p class="empty">Привычек пока нет.</p>{% endif %}

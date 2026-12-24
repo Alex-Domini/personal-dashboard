@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101318">
+  <meta name="htmx-config" content='{"allowEval":false,"allowScriptTags":false,"includeIndicatorStyles":false,"historyEnabled":false,"historyCacheSize":0,"selfRequestsOnly":true}'>
+  <title>AURA · Personal Hub</title>
+  <link rel="stylesheet" href="/static/css/dashboard.css">
+  <script defer src="/static/vendor/htmx-2.0.10.min.js"
+          integrity="sha256-cepnGFv6jJjDnTFxfG/OXYUjcPzf0SnbRUN3TTFFwN4="></script>
+  <script defer src="/static/js/dashboard.js"></script>
+</head>
+<body hx-history="false">
+{% block body %}{% endblock %}
+</body>
+</html>

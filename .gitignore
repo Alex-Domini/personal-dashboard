@@ -31,3 +31,7 @@ Thumbs.db
 
 # Personal AI agent instructions
 AGENTS.local.md
+
+# Local frontend tools, captures, and design reference
+/.frontend-build/
+/aura-reference.png

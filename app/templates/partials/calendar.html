@@ -1,0 +1,107 @@
+{% macro habit_dialog(dialog_id, habit=none) %}
+<dialog id="{{ dialog_id }}" aria-labelledby="{{ dialog_id }}-title">
+  <form method="post" action="/habits" class="form" data-form="habit" {% if habit %}data-id="{{ habit.id }}"{% endif %}>
+    <h2 id="{{ dialog_id }}-title">{{ "Редактировать привычку" if habit else "Добавить привычку" }}</h2>
+    <label>Название
+      <input name="name" maxlength="120" required value="{{ habit.name if habit else '' }}">
+    </label>
+    <label>Описание
+      <textarea name="description" rows="3" maxlength="1000">{{ (habit.description or '') if habit else '' }}</textarea>
+    </label>
+    <p class="form-error" data-form-error role="alert" hidden></p>
+    <div class="dialog-actions">
+      <button class="button" type="button" data-close-dialog>Отмена</button>
+      <button class="button primary" type="submit">Сохранить</button>
+    </div>
+  </form>
+</dialog>
+{% endmacro %}
+<div id="calendar-panel" class="column" hx-sync="this:replace"
+     data-refresh="/ui/calendar?date={{ day }}{% if after_id %}&amp;after_id={{ after_id }}{% endif %}">
+  <article class="card calendar-card">
+    <div class="calendar-toolbar">
+      <button class="icon-button" type="button" aria-label="Предыдущий месяц" {% if previous %}data-select-date="{{ previous }}"{% else %}disabled{% endif %}>‹</button>
+      <h3>{{ month }}</h3>
+      <button class="icon-button" type="button" aria-label="Следующий месяц" {% if following %}data-select-date="{{ following }}"{% else %}disabled{% endif %}>›</button>
+    </div>
+    <div class="calendar-grid" aria-label="Дни месяца">
+      {% for label in ("Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс") %}<span class="weekday">{{ label }}</span>{% endfor %}
+      {% for week in weeks %}
+        {% for cell in week %}
+          {% if cell %}
+            <button class="day" type="button" data-select-date="{{ cell }}"
+                    aria-label="{{ format_date(cell) }}{% if marks.get(cell) %}, есть отметки{% endif %}"
+                    aria-pressed="{{ 'true' if cell == day else 'false' }}"
+                    {% if cell == today %}aria-current="date"{% endif %}>
+              {{ cell.day }}{% if marks.get(cell) %}<span class="day-mark" aria-hidden="true"></span>{% endif %}
+            </button>
+          {% else %}
+            <span aria-hidden="true"></span>
+          {% endif %}
+        {% endfor %}
+      {% endfor %}
+    </div>
+    {% if day != today %}
+    <button type="button" class="button compact text-button today-button" data-select-date="{{ today }}">Сегодня</button>
+    {% endif %}
+  </article>
+  <article class="card habits-card">
+    <h3 class="card-title"><span class="glyph" aria-hidden="true">☷</span> {{ "Привычки на сегодня" if day == today else "Привычки на дату" }}</h3>
+    <p class="muted habit-date">{{ format_date(day) }}</p>
+    {% if total %}
+      <div class="progress-caption"><label for="habit-progress">Прогресс за день</label><strong>{{ (100 * completed / total)|round|int }}%</strong></div>
+      <progress id="habit-progress" value="{{ completed }}" max="{{ total }}">{{ completed }} / {{ total }}</progress>
+      <p class="muted progress-count">Выполнено {{ completed }} из {{ total }}</p>
+    {% endif %}
+    {% if day > today %}<p class="muted">Отметки доступны за сегодня и прошедшие дни.</p>{% endif %}
+    {% if page.items %}
+      <ul class="habit-list">
+      {% for habit in page.items %}
+        <li>
+          <button class="check" type="button" aria-label="{{ 'Снять отметку' if habit.completed else 'Отметить выполнение' }} · {{ habit.name }}"
+                  aria-pressed="{{ 'true' if habit.completed else 'false' }}"
+                  data-action="completion" data-id="{{ habit.id }}" data-day="{{ day }}"
+                  data-completed="{{ 'true' if habit.completed else 'false' }}" {% if day > today and not habit.completed %}disabled{% endif %}>
+            <span class="check-mark" aria-hidden="true">{% if habit.completed %}✓{% endif %}</span>
+          </button>
+          <div class="habit-text">
+            <strong>{{ habit.name }}</strong>
+            {% if habit.description %}<p class="muted">{{ habit.description }}</p>{% endif %}
+          </div>
+          <button class="icon-button" type="button" data-open-dialog="habit-{{ habit.id }}" aria-label="Редактировать · {{ habit.name }}">✎</button>
+          <button class="icon-button" type="button" data-action="delete-habit" data-id="{{ habit.id }}" aria-label="Удалить · {{ habit.name }}">×</button>
+          {{ habit_dialog("habit-" ~ habit.id, habit) }}
+        </li>
+      {% endfor %}
+      </ul>
+    {% elif not total %}
+      <p class="empty">Добавьте первую привычку, чтобы отмечать выполнение.</p>
+    {% else %}
+      <p class="empty">На этой странице больше нет привычек.</p>
+    {% endif %}
+    {% if page.next_after_id or after_id %}
+    <div class="pagination">
+      {% if after_id %}<button class="button compact" type="button" hx-get="/ui/calendar?date={{ day }}" hx-target="#calendar-panel" hx-swap="outerHTML">К началу</button>{% endif %}
+      {% if page.next_after_id %}<button class="button compact" type="button" hx-get="/ui/calendar?date={{ day }}&amp;after_id={{ page.next_after_id }}" hx-target="#calendar-panel" hx-swap="outerHTML">Далее</button>{% endif %}
+    </div>
+    {% endif %}
+    <div class="habit-footer">
+      <button class="button" type="button" data-open-dialog="habit-new">＋ Добавить привычку</button>
+      <button class="button text-button" type="button" data-open-dialog="history-dialog">История</button>
+    </div>
+    {{ habit_dialog("habit-new") }}
+    <dialog id="history-dialog" aria-labelledby="history-title">
+      <div class="form">
+        <h2 id="history-title">История выполнения</h2>
+        <form class="history-filter" hx-get="/ui/history" hx-target="#habit-history"
+              hx-swap="innerHTML" hx-sync="#habit-history:replace">
+          <label>С<input type="date" name="start_date" value="{{ day.replace(day=1) }}" required></label>
+          <label>По<input type="date" name="end_date" value="{{ day }}" required></label>
+          <button class="button primary" type="submit">Показать</button>
+        </form>
+        <div id="habit-history"><p class="muted">Укажите период до 366 дней.</p></div>
+        <div class="dialog-actions"><button class="button" type="button" data-close-dialog>Закрыть</button></div>
+      </div>
+    </dialog>
+  </article>
+</div>

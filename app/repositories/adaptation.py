@@ -44,6 +44,14 @@ class AdaptationRepository:
     async def get_vote(self, canonical_url: str) -> NewsFeedback | None:
         return await self.session.get(NewsFeedback, canonical_url)
 
+    async def article_votes(self, article_ids: list[int]) -> dict[int, int]:
+        result = await self.session.execute(
+            select(NewsArticle.id, NewsFeedback.direction)
+            .join(NewsFeedback, NewsFeedback.canonical_url == NewsArticle.canonical_url)
+            .where(NewsArticle.id.in_(article_ids))
+        )
+        return dict(result.tuples().all())
+
     async def vote_count(self) -> int:
         return (await self.session.scalars(
             select(func.count()).select_from(NewsFeedback)

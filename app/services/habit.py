@@ -1,4 +1,5 @@
 from datetime import UTC, date, datetime
+from calendar import monthrange
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -86,6 +87,11 @@ class HabitService:
         ]
         return HabitDayPage(
             date=day, items=items, next_after_id=items[-1].id if len(rows) > limit else None
+        )
+
+    async def calendar_summary(self, day: date) -> tuple[int, dict[date, int]]:
+        return await self.repository.calendar_summary(
+            day.replace(day=1), day.replace(day=monthrange(day.year, day.month)[1])
         )
 
     async def history(

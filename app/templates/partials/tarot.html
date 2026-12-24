@@ -1,0 +1,18 @@
+<article id="tarot-panel" class="card tarot-card" data-refresh="/ui/tarot?date={{ day }}" hx-sync="this:replace">
+  <h3 class="card-title"><span class="glyph" aria-hidden="true">♢</span> Карта Таро</h3>
+  <p class="muted tarot-date">{{ format_date(day) }}</p>
+  {% if card %}
+    <div class="tarot-art revealed" aria-hidden="true"><span>✦</span></div>
+    <p class="tarot-name"><strong>{{ card.card }}</strong></p>
+    <p>{{ card.text }}</p>
+    <p class="muted entertainment-label">{{ card.notice }}</p>
+  {% elif allow_draw %}
+    <button class="tarot-draw" type="button" data-action="tarot" data-day="{{ day }}">
+      <span class="tarot-art" aria-hidden="true"><span>✦</span></span>
+      <strong>Открыть карту</strong>
+    </button>
+    <p class="muted entertainment-label">Одна карта на дату · для развлечения</p>
+  {% else %}
+    <p class="empty">Карту можно открыть за сегодня или за предыдущие 89 дней по UTC.</p>
+  {% endif %}
+</article>

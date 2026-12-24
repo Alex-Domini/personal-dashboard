@@ -49,6 +49,9 @@ class AdaptationService:
         self.profiles = profiles
         self.session = session
 
+    async def article_votes(self, article_ids: list[int]) -> dict[int, int]:
+        return await self.repository.article_votes(article_ids) if article_ids else {}
+
     async def recommendations(self, offset: int, limit: int) -> RecommendationPage:
         profile = await self.profiles.get()
         matching = matching_categories(profile.interests) if profile is not None else set()
