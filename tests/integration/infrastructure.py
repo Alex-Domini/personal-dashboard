@@ -721,3 +721,53 @@ def test_live_rss_through_nginx(stack: Infrastructure) -> None:
         assert page.status_code == 200
         assert page.json()["mode"] == "fresh"
         assert page.json()["items"]
+
+
+def test_dashboard_through_nginx(stack: Infrastructure) -> None:
+    address = stack.compose("port", "nginx", "8080")
+    with httpx.Client(base_url=f"http://{address}", trust_env=False, timeout=5) as client:
+        page = client.get("/")
+        assert page.status_code == 200 and "AURA · Personal Hub" in page.text
+        policy = page.headers["content-security-policy"]
+        assert "unsafe-inline" not in policy and "unsafe-eval" not in policy
+        assert page.headers["cache-control"] == "no-store"
+        for url in (
+            "/static/css/dashboard.css", "/static/js/dashboard.js",
+            "/static/vendor/htmx-2.0.10.min.js", "/ui/calendar", "/ui/news",
+            "/ui/profile", "/ui/horoscope", "/ui/tarot",
+        ):
+            assert client.get(url).status_code == 200, url
+        assert client.get("/static/aura-reference.png").status_code == 404
+    stack.compose(
+        "exec", "-T", "app", "sh", "-ec",
+        "test ! -e /srv/dashboard/aura-reference.png; "
+        "test ! -e /srv/dashboard/app/assets/dashboard.css; "
+        "if command -v node || command -v tailwindcss; then exit 1; fi",
+    )
+
+
+@pytest.mark.skipif(
+    os.environ.get("DASHBOARD_FRONTEND_BROWSER") != "1",
+    reason="requires a local Chromium browser and Node.js for the test driver",
+)
+def test_dashboard_in_browser(stack: Infrastructure) -> None:
+    # Browser-only fixtures live in the disposable PostgreSQL project.
+    stack.sql(
+        "INSERT INTO public.news_articles (title, source, url, canonical_url, category, published_at) "
+        "VALUES "
+        "('Тестовая публикация A', 'NASA', 'https://www.nasa.gov/ui-fixture-a',"
+        " 'https://www.nasa.gov/ui-fixture-a', 'technology', now() - interval '1 day'), "
+        "('Тестовая публикация B', 'ESA', 'https://www.esa.int/ui-fixture-b',"
+        " 'https://www.esa.int/ui-fixture-b', 'space', now()), "
+        "('Тестовая публикация C', 'CERN', 'https://home.cern/ui-fixture-c',"
+        " 'https://home.cern/ui-fixture-c', 'science', now() - interval '2 days')"
+    )
+    stack.sql(
+        """UPDATE public.news_refresh_state SET outcomes =
+           '{"nasa":"ok","esa":"ok","cern":"unavailable"}', last_success_at = now()"""
+    )
+    address = stack.compose("port", "nginx", "8080")
+    stack.command(
+        "node", str(HERE / "dashboard_browser.mjs"), f"http://{address}",
+        str(ROOT / ".frontend-build" / "review-test-screenshots"), timeout=150,
+    )

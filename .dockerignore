@@ -7,6 +7,12 @@
 !app/
 app/**
 !app/**/*.py
+!app/templates/
+!app/templates/**/*.html
+!app/static/
+!app/static/**/*.css
+!app/static/**/*.js
+!app/static/vendor/*.txt
 !migrations/
 migrations/**
 !migrations/**/*.py

@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% block body %}
+<a class="skip-link" href="#dashboard">К содержимому</a>
+<header class="topbar">
+  <div class="frame topbar-inner">
+    <div class="brand">
+      <span class="wordmark" aria-hidden="true">AURA</span>
+      <div class="min-w-0">
+        <h1>AURA · Personal Hub</h1>
+        <time class="muted" datetime="{{ today }}">{{ weekday }}, {{ format_date(today) }}</time>
+      </div>
+    </div>
+    <section id="profile-panel" class="profile-card" aria-label="Профиль" data-refresh="/ui/profile"
+             hx-get="/ui/profile" hx-trigger="load" hx-swap="outerHTML" hx-sync="this:replace">
+      <span class="muted" role="status">Загрузка профиля…</span>
+    </section>
+  </div>
+</header>
+<main id="dashboard" class="frame dashboard" data-day="{{ day }}">
+  <noscript><p class="card">Включите JavaScript, чтобы открыть разделы и сохранять изменения.</p></noscript>
+  <section class="column calendar-column" aria-labelledby="calendar-heading">
+    <h2 id="calendar-heading" class="column-title">Календарь и привычки</h2>
+    <div id="calendar-panel" data-refresh="/ui/calendar?date={{ day }}"
+         hx-get="/ui/calendar?date={{ day }}" hx-trigger="load" hx-swap="outerHTML" hx-sync="this:replace">
+      <div class="card placeholder" role="status">Загрузка календаря…</div>
+    </div>
+  </section>
+  <section class="column news-column" aria-labelledby="news-heading">
+    <h2 id="news-heading" class="column-title">Новости и рекомендации</h2>
+    <div id="news-panel" data-refresh="/ui/news"
+         hx-get="/ui/news" hx-trigger="load" hx-swap="outerHTML" hx-sync="this:replace">
+      <div class="card placeholder" role="status">Загрузка новостей…</div>
+    </div>
+  </section>
+  <section class="column entertainment-column" aria-labelledby="entertainment-heading">
+    <h2 id="entertainment-heading" class="column-title">Настрой дня и развлечения</h2>
+    <div class="notice"><span aria-hidden="true">✦</span> Гороскоп и Таро — для развлечения</div>
+    <article class="card stack">
+      <h3 class="card-title"><span class="glyph" aria-hidden="true">♍</span> Установка дня и гороскоп</h3>
+      <p><strong>Установка дня.</strong> {{ affirmation.text }}</p>
+      <div id="horoscope-panel" data-refresh="/ui/horoscope"
+           hx-get="/ui/horoscope" hx-trigger="load" hx-swap="outerHTML" hx-sync="this:replace">
+        <p class="muted" role="status">Загрузка гороскопа…</p>
+      </div>
+    </article>
+    <article id="tarot-panel" class="card placeholder" data-refresh="/ui/tarot?date={{ day }}"
+             hx-get="/ui/tarot?date={{ day }}" hx-trigger="load" hx-swap="outerHTML" hx-sync="this:replace">
+      <span role="status">Загрузка карты Таро…</span>
+    </article>
+    <article class="card dice-card">
+      <h3 class="card-title"><span class="glyph" aria-hidden="true">◇</span> Виртуальный кубик</h3>
+      <div class="die" id="die" aria-hidden="true">
+        {% for pip in range(9) %}<span></span>{% endfor %}
+      </div>
+      <p class="muted" id="dice-result" aria-live="polite">Готов к броску</p>
+      <button class="button primary w-full" type="button" data-action="dice">Бросить кубик</button>
+    </article>
+  </section>
+</main>
+<div id="feedback-status" class="toast" role="status" aria-live="polite" hidden></div>
+{% endblock %}

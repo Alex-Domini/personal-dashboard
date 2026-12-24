@@ -1,0 +1,7 @@
+<div id="horoscope-panel" data-refresh="/ui/horoscope" hx-sync="this:replace">
+  {% if horoscope %}
+  <p><strong>Гороскоп · {{ zodiac[horoscope.sign] }}.</strong> {{ horoscope.text }}</p>
+  {% else %}
+  <p class="muted">Добавьте дату рождения в профиле, чтобы увидеть гороскоп.</p>
+  {% endif %}
+</div>
