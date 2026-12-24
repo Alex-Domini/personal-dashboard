@@ -11,8 +11,8 @@ from starlette.requests import ClientDisconnect
 
 from app.core.database import get_db_session
 from app.repositories.habit import HabitRepository
+from app.schemas.calendar import CalendarDate
 from app.schemas.habit import (
-    CalendarDate,
     HabitDayPage,
     HabitError,
     HabitHistoryPage,

@@ -28,7 +28,7 @@ async def profile_client(profile_service: AsyncMock) -> AsyncIterator[httpx.Asyn
     app = create_app(Settings.model_construct(db_enabled=False, docs_enabled=False))
     app.dependency_overrides[get_profile_service] = lambda: profile_service
     transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+    async with httpx.AsyncClient(transport=transport, base_url="http://localhost") as client:
         yield client
 
 

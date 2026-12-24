@@ -10,7 +10,7 @@ import sys
 import time
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Barrier
@@ -446,7 +446,7 @@ def habit_client(stack: Infrastructure) -> Iterator[httpx.Client]:
         yield client
 
 
-def concurrent_habit_requests(
+def concurrent_requests(
     client: httpx.Client, *requests: tuple[str, str]
 ) -> list[httpx.Response]:
     barrier = Barrier(len(requests), timeout=5)
@@ -477,7 +477,7 @@ def test_habit_lifecycle_through_nginx(stack: Infrastructure, habit_client: http
     assert first == {"id": first["id"], "name": "Read a book", "description": None}
 
     completion = f"{path}/completions/2000-01-02"
-    marks = concurrent_habit_requests(habit_client, ("PUT", completion), ("PUT", completion))
+    marks = concurrent_requests(habit_client, ("PUT", completion), ("PUT", completion))
     assert all(mark.status_code == 204 and not mark.content for mark in marks)
     assert habit_client.put(f"{path}/completions/2000-01-01").status_code == 204
     assert habit_client.put(f"{path}/completions/1999-12-31").status_code == 204
@@ -571,10 +571,153 @@ def test_habit_delete_racing_with_mark(stack: Infrastructure, habit_client: http
         assert created.status_code == 201
         path = f"/habits/{created.json()['id']}"
         completion = f"{path}/completions/2000-01-01"
-        removed, marked = concurrent_habit_requests(
+        removed, marked = concurrent_requests(
             habit_client, ("DELETE", path), ("PUT", completion)
         )
         assert removed.status_code == 204
         assert marked.status_code in {204, 404}
         assert habit_client.put(completion).status_code == 404
     assert stack.sql("SELECT count(*) FROM public.habit_completions") == "0"
+
+
+def test_news_refresh_and_cached_catalogue(stack: Infrastructure) -> None:
+    stack.compose("exec", "-T", "app", "python", "-", stdin=(HERE / "news_probe.py").read_text())
+    address = stack.compose("port", "nginx", "8080")
+    with httpx.Client(base_url=f"http://{address}", trust_env=False, timeout=5) as client:
+        response = client.get("/news", params={"limit": 1})
+        assert response.status_code == 200
+        assert response.json()["mode"] == "empty"
+        assert response.headers["cache-control"] == "no-store"
+
+
+def test_adaptation_concurrency_and_retention(stack: Infrastructure) -> None:
+    script = (HERE / "adaptation_probe.py").read_text(encoding="utf-8")
+    stack.compose("exec", "-T", "app", "python", "-", stdin=script)
+
+
+def test_recommendations_and_feedback_through_nginx(stack: Infrastructure) -> None:
+    ids = stack.sql(
+        "WITH inserted AS (INSERT INTO public.news_articles "
+        "(title, source, url, canonical_url, category, published_at) VALUES "
+        "('Synthetic first', 'NASA', 'https://www.nasa.gov/ranking-1', "
+        "'https://www.nasa.gov/ranking-1', 'technology', TIMESTAMPTZ '2024-01-01 00:00:00Z'), "
+        "('Synthetic second', 'CERN', 'https://home.cern/ranking-2', "
+        "'https://home.cern/ranking-2', 'science', TIMESTAMPTZ '2024-01-02 00:00:00Z') "
+        "RETURNING id) SELECT id FROM inserted ORDER BY id"
+    ).splitlines()
+    address = stack.compose("port", "nginx", "8080")
+    with httpx.Client(base_url=f"http://{address}", trust_env=False, timeout=5) as client:
+        original = client.get("/news/recommendations").json()["items"]
+        assert len(original) == 2
+        initial = {item["id"]: item["reason"]["base_weight"] for item in original}
+        path = f"/news/{ids[0]}/feedback"
+        response = client.put(path, json={"feedback": "interesting"})
+        assert response.status_code == 200 and response.json()["applied"]
+        assert client.put(path, json={"feedback": "not_interesting"}).status_code == 409
+        ranked = client.get("/news/recommendations", params={"limit": 2})
+        assert ranked.status_code == 200
+        first, second = ranked.json()["items"]
+        assert first["score"] >= second["score"]
+        voted = next(item for item in (first, second) if str(item["id"]) == ids[0])
+        assert voted["reason"]["adaptation_weight"] == 1
+        assert voted["score"] == initial[voted["id"]] + 1
+        assert client.delete("/news/adaptation").status_code == 204
+        restored = client.get("/news/recommendations").json()["items"]
+        assert restored == original
+    stack.sql(
+        "DELETE FROM public.news_articles WHERE canonical_url IN "
+        "('https://www.nasa.gov/ranking-1', 'https://home.cern/ranking-2')"
+    )
+
+
+def test_entertainment_persists_across_app_restart(stack: Infrastructure) -> None:
+    address = stack.compose("port", "nginx", "8080")
+    base_url = f"http://{address}"
+    today = datetime.now(UTC).date()
+    tarot_path = f"/entertainment/tarot/{today}"
+    stack.sql("INSERT INTO public.tarot_draws VALUES (DATE '2000-01-01', 5)")
+    with httpx.Client(base_url=base_url, trust_env=False, timeout=5) as client:
+        if client.get("/profile").status_code == 404:
+            assert client.post(
+                "/profile", json={"birth_date": "2000-01-01", "interests": []}
+            ).status_code == 201
+        affirmation = client.get("/entertainment/affirmation")
+        horoscope = client.get("/entertainment/horoscope")
+        assert affirmation.status_code == horoscope.status_code == 200
+        assert horoscope.json()["entertainment"] is True
+        assert client.put(f"/entertainment/tarot/{today - timedelta(days=91)}").status_code == 422
+        assert client.put(f"/entertainment/tarot/{today + timedelta(days=2)}").status_code == 422
+        legacy = client.put("/entertainment/tarot/2000-01-01")
+        assert legacy.status_code == 200 and legacy.json()["card_id"] == 5
+        assert client.get(tarot_path).status_code == 404
+        first, second = concurrent_requests(client, ("PUT", tarot_path), ("PUT", tarot_path))
+        assert first.status_code == second.status_code == 200
+        assert first.json() == second.json()
+        assert first.json()["entertainment"] is True
+        assert 1 <= first.json()["card_id"] <= 22
+        for _ in range(3):
+            roll = client.post("/entertainment/dice")
+            assert roll.status_code == 200
+            assert 1 <= roll.json()["value"] <= 6
+
+    stack.compose("restart", "app")
+    stack.compose("up", "-d", "--wait", "--wait-timeout", "90", "app")
+    with httpx.Client(base_url=base_url, trust_env=False, timeout=5) as client:
+        reread = client.get(tarot_path)
+        assert reread.status_code == 200 and reread.json() == first.json()
+        for path, original in (
+            ("/entertainment/affirmation", affirmation),
+            ("/entertainment/horoscope", horoscope),
+        ):
+            current = client.get(path)
+            assert current.status_code == 200
+            if current.json()["date"] == original.json()["date"]:
+                assert current.json() == original.json()
+    assert stack.sql("SELECT count(*) FROM public.tarot_draws") == "2"
+
+
+def test_local_http_through_nginx(stack: Infrastructure) -> None:
+    address = stack.compose("port", "nginx", "8080")
+    origin = f"http://{address}"
+    with httpx.Client(base_url=origin, trust_env=False, timeout=5) as client:
+        assert client.get("/health", headers={"Host": "outside.test"}).status_code == 400
+        for other_origin in ("null", f"https://{address}", "http://localhost:8080", "http://127.0.0.1"):
+            assert client.post(
+                "/entertainment/dice", headers={"Origin": other_origin}
+            ).status_code == 403
+        assert client.post(
+            "/entertainment/dice", headers={"Origin": origin, "Sec-Fetch-Site": "same-origin"}
+        ).status_code == 200
+        assert client.post("/entertainment/dice").status_code == 200
+
+
+def test_runtime_container_limits(stack: Infrastructure) -> None:
+    expected = {
+        "app": ("10001:10001", 256, 1_000_000_000),
+        "nginx": ("101:101", 128, 500_000_000),
+    }
+    for service, (user, memory, cpu) in expected.items():
+        container = stack.compose("ps", "-q", service)
+        host = json.loads(stack.inspect("container", container, "{{json .HostConfig}}"))
+        assert stack.inspect("container", container, "{{.Config.User}}") == user
+        assert host["ReadonlyRootfs"] and not host["Privileged"]
+        assert host["CapDrop"] == ["ALL"]
+        assert "no-new-privileges:true" in host["SecurityOpt"]
+        assert host["PidsLimit"] == 64
+        assert host["Memory"] == memory * 1024 * 1024
+        assert host["NanoCpus"] == cpu
+
+
+@pytest.mark.skipif(
+    os.environ.get("DASHBOARD_LIVE_RSS_SMOKE") != "1", reason="requires live external RSS"
+)
+def test_live_rss_through_nginx(stack: Infrastructure) -> None:
+    address = stack.compose("port", "nginx", "8080")
+    with httpx.Client(base_url=f"http://{address}", trust_env=False, timeout=10) as client:
+        refreshed = client.post("/news/refresh", json={})
+        assert refreshed.status_code == 200
+        assert "ok" in refreshed.json()["sources"].values(), refreshed.json()["sources"]
+        page = client.get("/news")
+        assert page.status_code == 200
+        assert page.json()["mode"] == "fresh"
+        assert page.json()["items"]

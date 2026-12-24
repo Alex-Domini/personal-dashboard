@@ -132,7 +132,7 @@ async def test_database_disabled_keeps_health_and_returns_503(
     async with app.router.lifespan_context(app):
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(
-            transport=transport, base_url="http://test"
+            transport=transport, base_url="http://localhost"
         ) as client:
             assert (await client.get("/health")).json() == {"status": "ok"}
             response = await client.get("/test-session")
@@ -192,7 +192,7 @@ async def test_session_is_closed_and_engine_disposed(
     async with app.router.lifespan_context(app):
         transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
         async with httpx.AsyncClient(
-            transport=transport, base_url="http://test"
+            transport=transport, base_url="http://localhost"
         ) as client:
             response = await client.get("/test-session")
 
