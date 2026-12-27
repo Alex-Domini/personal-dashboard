@@ -1,6 +1,7 @@
 from collections.abc import Iterator
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from typing import Annotated
 from unittest.mock import AsyncMock, Mock
 
 import httpx
@@ -125,7 +126,7 @@ async def test_database_disabled_keeps_health_and_returns_503(
 
     @app.get("/test-session")
     async def session_probe(
-        session: AsyncSession = Depends(database.get_db_session),
+        session: Annotated[AsyncSession, Depends(database.get_db_session)],
     ) -> None:
         pytest.fail("A session was injected while the database was disabled")
 
@@ -151,11 +152,10 @@ async def test_database_engine_hides_query_parameters(
     secret_file.write_bytes(b"a" * 64)
     app = create_app(settings.model_copy(update={"db_enabled": True}))
 
-    async with app.router.lifespan_context(app):
-        async with app.state.db_sessions() as session:
-            engine = session.get_bind()
-            assert isinstance(engine, Engine)
-            assert engine.hide_parameters is True
+    async with app.router.lifespan_context(app), app.state.db_sessions() as session:
+        engine = session.get_bind()
+        assert isinstance(engine, Engine)
+        assert engine.hide_parameters is True
 
 
 @pytest.mark.anyio
@@ -182,7 +182,7 @@ async def test_session_is_closed_and_engine_disposed(
 
     @app.get("/test-session")
     async def session_probe(
-        injected: AsyncSession = Depends(database.get_db_session),
+        injected: Annotated[AsyncSession, Depends(database.get_db_session)],
     ) -> str:
         assert injected is session
         if request_fails:

@@ -28,3 +28,6 @@ jobs:
 
       - name: Audit dependencies
         run: python -m pip_audit
+
+      - name: Lint Python code
+        run: python -m ruff check app/ tests/ migrations/ scripts/
