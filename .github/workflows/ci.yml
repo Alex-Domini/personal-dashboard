@@ -173,3 +173,57 @@ jobs:
             ${{ runner.temp }}/trivy-reports/trivy-version.txt
           if-no-files-found: error
           retention-days: 7
+
+  integration-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      DASHBOARD_LIVE_RSS_SMOKE: "0"
+      DASHBOARD_FRONTEND_BROWSER: "0"
+      DASHBOARD_INTEGRATION_FAIL_AFTER_START: "0"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Check Docker and Docker Compose
+        shell: bash
+        run: |
+          docker version
+          docker compose version
+          test "$(docker info --format '{{.OSType}}')" = linux
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.13"
+
+      - name: Install dependencies
+        run: python -m pip install -r requirements-dev.txt
+
+      - name: Run integration tests
+        id: integration
+        run: python -m pytest -W error -q -ra -s tests/integration/infrastructure.py
+
+      - name: Verify cleanup after an intentional failure
+        if: ${{ !cancelled() && (steps.integration.outcome == 'success' || steps.integration.outcome == 'failure') }}
+        shell: bash
+        env:
+          DASHBOARD_INTEGRATION_FAIL_AFTER_START: "1"
+        run: |
+          log="$RUNNER_TEMP/integration-cleanup.log"
+          status=0
+          python -m pytest -W error -q -s --tb=short --color=no \
+            tests/integration/infrastructure.py::test_nginx_health > "$log" 2>&1 || status=$?
+          cat "$log"
+          if [[ "$status" != 1 ]] ||
+             ! grep -Fq 'Failed: Intentional failure after startup to verify resource cleanup' "$log" ||
+             ! grep -Eq '^F?Verified cleanup for dashboard-it-[0-9a-f]{32}$' "$log" ||
+             ! grep -Eq '^1 failed in ' "$log"; then
+            echo '::error::Expected exactly one intentional test failure and verified cleanup.'
+            exit 1
+          fi
