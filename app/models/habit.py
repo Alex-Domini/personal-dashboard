@@ -1,4 +1,5 @@
 from datetime import date
+from typing import ClassVar
 
 from sqlalchemy import BigInteger, CheckConstraint, Date, ForeignKey, Identity, String
 from sqlalchemy.orm import Mapped, mapped_column
@@ -20,7 +21,7 @@ class Habit(Base):
 
 class HabitCompletion(Base):
     __tablename__ = "habit_completions"
-    __table_args__ = {"schema": "public"}
+    __table_args__: ClassVar[dict[str, str]] = {"schema": "public"}
 
     habit_id: Mapped[int] = mapped_column(
         BigInteger, ForeignKey("public.habits.id", ondelete="CASCADE"), primary_key=True

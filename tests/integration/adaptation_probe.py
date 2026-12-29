@@ -11,7 +11,11 @@ from app.repositories.adaptation import AdaptationRepository
 from app.repositories.news import NewsRepository
 from app.repositories.profile import ProfileRepository
 from app.services.adaptation import (
-    MAX_FEEDBACK, AdaptationService, ArticleNotFound, FeedbackConflict, FeedbackLimitReached,
+    MAX_FEEDBACK,
+    AdaptationService,
+    ArticleNotFound,
+    FeedbackConflict,
+    FeedbackLimitReached,
 )
 from app.services.news import NewsService
 

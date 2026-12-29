@@ -12,7 +12,11 @@ from app.main import create_app
 from app.routers.habit import get_habit_service
 from app.routers.news import get_adaptation_service, get_news_service
 from app.routers.profile import get_profile_service
-from app.schemas.adaptation import Recommendation, RecommendationPage, RecommendationReason
+from app.schemas.adaptation import (
+    Recommendation,
+    RecommendationPage,
+    RecommendationReason,
+)
 from app.schemas.habit import HabitDayPage, HabitStatus
 from app.schemas.news import NewsPage
 from app.schemas.profile import ProfileRead

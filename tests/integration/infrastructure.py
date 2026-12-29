@@ -100,11 +100,12 @@ class Infrastructure:
         for source in (base, config):
             for service in ("db", "app"):
                 assert not source["services"][service].get("ports"), service
-        for service, secrets in SECRET_ACCESS.items():
+        for service, expected_secrets in SECRET_ACCESS.items():
             spec = config["services"][service]
             assert not spec.get("container_name")
             assert not spec.get("network_mode")
-            assert {item["source"] for item in spec.get("secrets", [])} == secrets
+            mounted_secrets = {item["source"] for item in spec.get("secrets", [])}
+            assert mounted_secrets == expected_secrets
             if "build" in spec:
                 assert "image" not in spec
         assert [

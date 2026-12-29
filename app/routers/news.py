@@ -10,9 +10,19 @@ from app.repositories.news import NewsRepository
 from app.repositories.profile import ProfileRepository
 from app.routers.private import PrivateRoute
 from app.schemas.adaptation import FeedbackResult, FeedbackWrite, RecommendationPage
-from app.schemas.news import NewsArticleId, NewsLimit, NewsOffset, NewsPage, RefreshInput, RefreshResult
+from app.schemas.news import (
+    NewsArticleId,
+    NewsLimit,
+    NewsOffset,
+    NewsPage,
+    RefreshInput,
+    RefreshResult,
+)
 from app.services.adaptation import (
-    AdaptationService, ArticleNotFound, FeedbackConflict, FeedbackLimitReached,
+    AdaptationService,
+    ArticleNotFound,
+    FeedbackConflict,
+    FeedbackLimitReached,
 )
 from app.services.news import NewsService, RefreshUnavailable
 

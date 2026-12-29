@@ -20,8 +20,8 @@ async def load_feed(client: RSSClient, feed: Feed) -> tuple[SourceOutcome, list[
         articles = await client.fetch(feed)
     except FeedUnavailable:
         return "unavailable", []
-    except Exception as error:
-        # Isolate an unexpected client failure without exposing publisher data in logs.
+    # Isolate unexpected failures to one feed and log only the error type.
+    except Exception as error:  # noqa: BLE001
         logger.error("Unexpected RSS failure for %s (%s)", feed.code, type(error).__name__)
         return "unavailable", []
     return ("ok" if articles else "empty"), articles

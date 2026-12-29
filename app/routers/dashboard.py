@@ -8,7 +8,8 @@ from fastapi import APIRouter, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
 from fastapi.templating import Jinja2Templates
-from sqlalchemy.exc import OperationalError, TimeoutError as DatabaseTimeout
+from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import TimeoutError as DatabaseTimeout
 from starlette.exceptions import HTTPException
 
 from app.clients.rss import FEEDS, article_link
@@ -20,7 +21,11 @@ from app.schemas.calendar import CalendarDate
 from app.schemas.habit import HabitId
 from app.schemas.news import NewsOffset
 from app.services.entertainment import (
-    TAROT_CREATION_DAYS, HoroscopeProfileMissing, TarotNotDrawn, affirmation, today_utc,
+    TAROT_CREATION_DAYS,
+    HoroscopeProfileMissing,
+    TarotNotDrawn,
+    affirmation,
+    today_utc,
 )
 from app.services.habit import InvalidHabitDates
 from app.services.profile import ProfileNotFound

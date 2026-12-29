@@ -1,0 +1,229 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  unit-tests:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.13"
+
+      - name: Install dependencies
+        run: python -m pip install -r requirements-dev.txt
+
+      - name: Run unit tests
+        run: python -m pytest -W error -q tests/ --ignore=tests/integration
+
+      - name: Audit dependencies
+        run: python -m pip_audit
+
+      - name: Lint Python code
+        run: python -m ruff check app/ tests/ migrations/ scripts/
+
+      - name: Scan Python code for security issue
+        run: python -m bandit -r app/ migrations/ scripts/
+
+  secret-scanning:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Scan Git history for secrets
+        run: >-
+          docker run --rm
+          --network none
+          --cap-drop ALL
+          --security-opt no-new-privileges:true
+          --read-only
+          -v "${{ github.workspace }}:/repo:ro"
+          ghcr.io/gitleaks/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
+          git --redact=100 --verbose --log-opts="--all" /repo
+
+  container-scanning:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Install and verify Trivy 0.77.0
+        shell: bash
+        run: |
+          archive="$RUNNER_TEMP/trivy_0.77.0_Linux-64bit.tar.gz"
+          checksum=c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6
+          curl --fail --silent --show-error --location \
+            --proto '=https' --proto-redir '=https' \
+            https://github.com/aquasecurity/trivy/releases/download/v0.77.0/trivy_0.77.0_Linux-64bit.tar.gz \
+            --output "$archive"
+          printf '%s  %s\n' "$checksum" "$archive" | sha256sum --check --strict
+          mkdir -p "$RUNNER_TEMP/trivy-bin"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/trivy-bin" trivy
+          echo "$RUNNER_TEMP/trivy-bin" >> "$GITHUB_PATH"
+
+      - name: Build and fetch images
+        id: images
+        shell: bash
+        run: |
+          # Satisfy Compose interpolation with dummy paths used only for config.
+          postgres=$(
+            DASHBOARD_DB_PASSWORD_FILE=/dev/null \
+            DASHBOARD_DB_MIGRATOR_PASSWORD_FILE=/dev/null \
+            DASHBOARD_DB_APP_PASSWORD_FILE=/dev/null \
+            docker compose --env-file /dev/null config --images db
+          )
+          if [[ ! "$postgres" =~ ^docker\.io/library/postgres:16\.[0-9]+-trixie@sha256:[a-f0-9]{64}$ ]]; then
+            echo '::error::Expected one pinned official PostgreSQL 16 Trixie image for the db service.'
+            exit 1
+          fi
+
+          docker build --platform linux/amd64 --target runtime -t audit-app:local .
+          docker build --platform linux/amd64 --target migrations -t audit-migrate:local .
+          docker build --platform linux/amd64 -f nginx/Dockerfile -t audit-nginx:local .
+          docker pull --platform linux/amd64 "$postgres"
+          printf 'postgres=%s\n' "$postgres" >> "$GITHUB_OUTPUT"
+
+      - name: Scan images
+        id: scan
+        shell: bash
+        env:
+          POSTGRES_IMAGE: ${{ steps.images.outputs.postgres }}
+        run: |
+          cache="$RUNNER_TEMP/trivy-cache"
+          reports="$RUNNER_TEMP/trivy-reports"
+          cd "$RUNNER_TEMP"
+          mkdir -p "$reports"
+          trivy image --cache-dir "$cache" --download-db-only \
+            --disable-telemetry --skip-version-check
+          trivy --cache-dir "$cache" --version > "$reports/trivy-version.txt"
+
+          validate_report() {
+            jq -es --arg image "$1" '
+              def nonempty_string: type == "string" and length > 0;
+              def vulnerability:
+                type == "object"
+                and (.VulnerabilityID | nonempty_string)
+                and (.PkgName | nonempty_string)
+                and (.InstalledVersion | type == "string")
+                and (.Severity == "HIGH" or .Severity == "CRITICAL")
+                and (if has("FixedVersion") then (.FixedVersion | type == "string") else true end);
+              def target:
+                type == "object"
+                and (.Target | nonempty_string)
+                and (if has("Vulnerabilities") then
+                  (.Vulnerabilities | type == "array" and all(.[]; vulnerability))
+                else true end);
+              length == 1 and (.[0] |
+                type == "object" and .SchemaVersion == 2 and .ArtifactName == $image
+                and (.Results | type == "array" and length > 0 and all(.[]; target)))
+            ' "$2" > /dev/null
+          }
+
+          failed=0
+          scan() {
+            local image="$1"
+            local report="$reports/$2.json"
+
+            if trivy image --cache-dir "$cache" --image-src docker \
+              --skip-db-update --disable-telemetry --skip-version-check \
+              --scanners vuln --severity HIGH,CRITICAL --ignorefile= \
+              --exit-code 0 --format json --output "$report.part" "$image" \
+              && validate_report "$image" "$report.part"; then
+              mv "$report.part" "$report"
+            else
+              printf '::error::Scan failed or report is invalid for %s\n' "$image"
+              failed=1
+            fi
+          }
+
+          scan audit-app:local app
+          scan audit-nginx:local nginx
+          scan audit-migrate:local migrations
+          scan "$POSTGRES_IMAGE" postgres
+          exit "$failed"
+
+      - name: Upload Trivy reports
+        if: ${{ !cancelled() && (steps.scan.outcome == 'success' || steps.scan.outcome == 'failure') }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: container-scanning
+          path: |
+            ${{ runner.temp }}/trivy-reports/*.json
+            ${{ runner.temp }}/trivy-reports/trivy-version.txt
+          if-no-files-found: error
+          retention-days: 7
+
+  integration-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      DASHBOARD_LIVE_RSS_SMOKE: "0"
+      DASHBOARD_FRONTEND_BROWSER: "0"
+      DASHBOARD_INTEGRATION_FAIL_AFTER_START: "0"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Check Docker and Docker Compose
+        shell: bash
+        run: |
+          docker version
+          docker compose version
+          test "$(docker info --format '{{.OSType}}')" = linux
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.13"
+
+      - name: Install dependencies
+        run: python -m pip install -r requirements-dev.txt
+
+      - name: Run integration tests
+        id: integration
+        run: python -m pytest -W error -q -ra -s tests/integration/infrastructure.py
+
+      - name: Verify cleanup after an intentional failure
+        if: ${{ !cancelled() && (steps.integration.outcome == 'success' || steps.integration.outcome == 'failure') }}
+        shell: bash
+        env:
+          DASHBOARD_INTEGRATION_FAIL_AFTER_START: "1"
+        run: |
+          log="$RUNNER_TEMP/integration-cleanup.log"
+          status=0
+          python -m pytest -W error -q -s --tb=short --color=no \
+            tests/integration/infrastructure.py::test_nginx_health > "$log" 2>&1 || status=$?
+          cat "$log"
+          if [[ "$status" != 1 ]] ||
+             ! grep -Fq 'Failed: Intentional failure after startup to verify resource cleanup' "$log" ||
+             ! grep -Eq '^F?Verified cleanup for dashboard-it-[0-9a-f]{32}$' "$log" ||
+             ! grep -Eq '^1 failed in ' "$log"; then
+            echo '::error::Expected exactly one intentional test failure and verified cleanup.'
+            exit 1
+          fi
