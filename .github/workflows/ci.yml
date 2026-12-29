@@ -31,3 +31,6 @@ jobs:
 
       - name: Lint Python code
         run: python -m ruff check app/ tests/ migrations/ scripts/
+
+      - name: Scan Python code for security issue
+        run: python -m bandit -r app/ migrations/ scripts/

@@ -14,7 +14,7 @@ from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from html.parser import HTMLParser
 from urllib.parse import unquote_plus, urljoin, urlsplit, urlunsplit
-from xml.etree.ElementTree import TreeBuilder
+from xml.etree.ElementTree import TreeBuilder  # nosec B405  # Expat rejects DTDs and entities.
 from xml.parsers import expat
 
 from app.clients.rss_dns import MAX_ADDRESSES

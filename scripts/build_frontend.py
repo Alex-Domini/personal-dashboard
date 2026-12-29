@@ -3,13 +3,17 @@
 import argparse
 import hashlib
 import platform
-import subprocess
+import subprocess  # nosec B404  # Runs the SHA-256-verified Tailwind CLI without a shell.
+from email.message import Message
+from http.client import HTTPResponse
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from urllib.request import urlopen
+from urllib.parse import urlsplit
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 ROOT = Path(__file__).resolve().parents[1]
 VERSION = "4.1.18"
+RELEASE_HOSTS = frozenset({"github.com", "release-assets.githubusercontent.com"})
 BUILDS = {
     ("Windows", "x86_64"): (
         "tailwindcss-windows-x64.exe",
@@ -24,6 +28,30 @@ ASSET = ROOT / "app/static/css/dashboard.css"
 HTMX_ASSET = ROOT / "app/static/vendor/htmx-2.0.10.min.js"
 # Published by bigskysoftware/htmx at tag v2.0.10 and as htmx.org@2.0.10.
 HTMX_SHA256 = "71ea67185bfa8c98c39d31717c6fce5d852370fcdfd129db4543774d3145c0de"
+
+
+def validate_release_url(url: str) -> None:
+    parts = urlsplit(url)
+    # Check the entire authority to reject credentials and nonstandard ports.
+    if parts.scheme != "https" or parts.netloc.lower().removesuffix(":443") not in RELEASE_HOSTS:
+        raise ValueError("Tailwind download URL is not allowed.")
+
+
+class ReleaseRedirectHandler(HTTPRedirectHandler):
+    def redirect_request(
+        self, req: Request, fp: HTTPResponse, code: int, msg: str, headers: Message, newurl: str
+    ) -> Request | None:
+        try:
+            validate_release_url(newurl)
+        except ValueError:
+            fp.close()
+            raise
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def open_release(url: str) -> HTTPResponse:
+    validate_release_url(url)
+    return build_opener(ReleaseRedirectHandler()).open(url, timeout=30)
 
 
 def verify_htmx(path: Path) -> None:
@@ -45,7 +73,10 @@ def cli(cache: Path) -> Path:
         base = "https://github.com/tailwindlabs/tailwindcss/releases/download"
         with TemporaryDirectory(dir=cache) as directory:
             candidate = Path(directory) / name
-            with urlopen(f"{base}/v{VERSION}/{name}", timeout=30) as response, candidate.open("wb") as file:
+            with (
+                open_release(f"{base}/v{VERSION}/{name}") as response,
+                candidate.open("wb") as file,
+            ):
                 received = 0
                 while chunk := response.read(1024 * 1024):
                     received += len(chunk)
@@ -73,7 +104,8 @@ def main() -> None:
     cache.mkdir(exist_ok=True)
     output = cache / "dashboard.css" if options.check else ASSET
     output.parent.mkdir(parents=True, exist_ok=True)
-    subprocess.run(
+    # Fixed arguments and a hash-verified executable require a trusted build cache.
+    subprocess.run(  # nosec B603
         [str(cli(cache)), "-i", "app/assets/dashboard.css", "-o", str(output), "--minify"],
         cwd=ROOT,
         check=True,
