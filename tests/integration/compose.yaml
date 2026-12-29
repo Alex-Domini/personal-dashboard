@@ -1,5 +1,18 @@
 services:
+  app:
+    build:
+      labels:
+        com.docker.compose.project: "${COMPOSE_PROJECT_NAME}"
+
   nginx:
+    build:
+      labels:
+        com.docker.compose.project: "${COMPOSE_PROJECT_NAME}"
     ports: !override
       - target: 8080
         host_ip: 127.0.0.1
+
+  migrate:
+    build:
+      labels:
+        com.docker.compose.project: "${COMPOSE_PROJECT_NAME}"
