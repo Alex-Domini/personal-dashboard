@@ -34,3 +34,24 @@ jobs:
 
       - name: Scan Python code for security issue
         run: python -m bandit -r app/ migrations/ scripts/
+
+  secret-scanning:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Scan Git history for secrets
+        run: >-
+          docker run --rm
+          --network none
+          --cap-drop ALL
+          --security-opt no-new-privileges:true
+          --read-only
+          -v "${{ github.workspace }}:/repo:ro"
+          ghcr.io/gitleaks/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
+          git --redact=100 --verbose --log-opts="--all" /repo
