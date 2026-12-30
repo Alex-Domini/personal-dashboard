@@ -10,6 +10,7 @@ import sys
 import time
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -219,8 +220,8 @@ class Infrastructure:
         self.compose(*args, "-", service, action, stdin=script)
 
 
-@pytest.fixture(scope="session")
-def infrastructure() -> Iterator[Infrastructure]:
+@contextmanager
+def isolated_project() -> Iterator[Infrastructure]:
     with TemporaryDirectory(prefix="dashboard-it-") as directory:
         project = Infrastructure(Path(directory))
         project.validate_config()
@@ -232,9 +233,7 @@ def infrastructure() -> Iterator[Infrastructure]:
             print(f"Verified cleanup for {project.project}")
 
 
-@pytest.fixture(scope="session")
-def database(infrastructure: Infrastructure) -> Infrastructure:
-    project = infrastructure
+def prepare_database(project: Infrastructure) -> None:
     project.compose("up", "-d", "--wait", "--wait-timeout", "90", "db")
     assert project.sql(
         "SELECT (SELECT count(*) FROM pg_roles WHERE rolname IN "
@@ -256,23 +255,51 @@ def database(infrastructure: Infrastructure) -> Infrastructure:
     assert project.sql(
         "SELECT to_regclass('dashboard_migrations.alembic_version') IS NULL"
     ) == "t"
-    return project
+
+
+def apply_migrations(project: Infrastructure) -> None:
+    project.compose("build", "migrate", timeout=600)
+    for _ in range(2):
+        project.compose("run", "-T", "--no-deps", "migrate")
+        project.database_probe("migrate", "head")
+
+
+def start_stack(project: Infrastructure) -> None:
+    project.compose("build", "app", "nginx", timeout=600)
+    project.compose("up", "-d", "--wait", "--wait-timeout", "90", "nginx")
+
+
+@pytest.fixture(scope="session")
+def infrastructure() -> Iterator[Infrastructure]:
+    with isolated_project() as project:
+        yield project
+
+
+@pytest.fixture(scope="session")
+def database(infrastructure: Infrastructure) -> Infrastructure:
+    prepare_database(infrastructure)
+    return infrastructure
 
 
 @pytest.fixture(scope="session")
 def migrated(database: Infrastructure) -> Infrastructure:
-    database.compose("build", "migrate", timeout=600)
-    for _ in range(2):
-        database.compose("run", "-T", "--no-deps", "migrate")
-        database.database_probe("migrate", "head")
+    apply_migrations(database)
     return database
 
 
 @pytest.fixture(scope="session")
 def stack(migrated: Infrastructure) -> Infrastructure:
-    migrated.compose("build", "app", "nginx", timeout=600)
-    migrated.compose("up", "-d", "--wait", "--wait-timeout", "90", "nginx")
+    start_stack(migrated)
     return migrated
+
+
+@pytest.fixture
+def browser_stack() -> Iterator[Infrastructure]:
+    with isolated_project() as project:
+        prepare_database(project)
+        apply_migrations(project)
+        start_stack(project)
+        yield project
 
 
 @pytest.fixture(scope="session")
@@ -751,9 +778,8 @@ def test_dashboard_through_nginx(stack: Infrastructure) -> None:
     os.environ.get("DASHBOARD_FRONTEND_BROWSER") != "1",
     reason="requires a local Chromium browser and Node.js for the test driver",
 )
-def test_dashboard_in_browser(stack: Infrastructure) -> None:
-    # Browser-only fixtures live in the disposable PostgreSQL project.
-    stack.sql(
+def test_dashboard_in_browser(browser_stack: Infrastructure) -> None:
+    browser_stack.sql(
         "INSERT INTO public.news_articles (title, source, url, canonical_url, category, published_at) "
         "VALUES "
         "('Тестовая публикация A', 'NASA', 'https://www.nasa.gov/ui-fixture-a',"
@@ -763,12 +789,12 @@ def test_dashboard_in_browser(stack: Infrastructure) -> None:
         "('Тестовая публикация C', 'CERN', 'https://home.cern/ui-fixture-c',"
         " 'https://home.cern/ui-fixture-c', 'science', now() - interval '2 days')"
     )
-    stack.sql(
+    browser_stack.sql(
         """UPDATE public.news_refresh_state SET outcomes =
            '{"nasa":"ok","esa":"ok","cern":"unavailable"}', last_success_at = now()"""
     )
-    address = stack.compose("port", "nginx", "8080")
-    stack.command(
+    address = browser_stack.compose("port", "nginx", "8080")
+    browser_stack.command(
         "node", str(HERE / "dashboard_browser.mjs"), f"http://{address}",
         str(ROOT / ".frontend-build" / "review-test-screenshots"), timeout=150,
     )
